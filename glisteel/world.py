@@ -39,6 +39,8 @@ from OpenGLContext.loaders.tiles3d.props import baked_props
 from OpenGLContext.physics.heightfield import HeightFieldColliders
 from OpenGLContext.physics.props import PropColliders
 from OpenGLContext.physics.road import RoadColliders
+from OpenGLContext.physics.service import Physics
+from OpenGLContext.physics.settings import PhysicsDefinition
 from OpenGLContext.scenegraph.road import (
     CAUTION,
     RoadProfile,
@@ -56,6 +58,7 @@ from OpenGLContext.scenegraph.tilesterrain import TilesTerrain
 
 from glisteel.geometry import yaw_to_face
 from glisteel.lighting import Luminaires
+from glisteel.session import MAXIMUM_CATCHUP, PHYSICS_RATE
 from glisteel.traffic import SPEED_LIMIT, Traffic, cars_for
 from glisteel.zone import LANES
 
@@ -1025,7 +1028,17 @@ class RaceWorld:
                   traffic: int | None, gravity: float,
                   luminaires: Any = None, stones: list | None = None) -> None:
         """Stand up the physics, the surfaces, the obstacles and the traffic."""
-        self.physics = PhysicsWorld(gravity=model.Gravity(gravity=abs(gravity)))
+        #: The service that steps this world: inline, at the game's fixed step,
+        #: with no window or context. Colliders and the car add bodies to
+        #: :attr:`physics`, the world it steps.
+        self.service = Physics(PhysicsDefinition(
+            enabled=True, mode='inline', tickHz=PHYSICS_RATE,
+            maxCatchUp=MAXIMUM_CATCHUP))
+        # Not through the definition: its gravity is a single-precision field,
+        # and 9.81 stored as one is 9.8100004.
+        self.service.gravity = (0.0, -abs(gravity), 0.0)
+        self.service.flush()
+        self.physics = self.service.world
         self.courses = courses
         #: The landscape this world carries, or None where it has none.
         self.field = field
@@ -1068,7 +1081,7 @@ class RaceWorld:
             traffic = self.cars_the_road_carries()
         if traffic and self.course is not None:
             self.traffic = Traffic(self.course, count=int(traffic),
-                                   physics=self.physics)
+                                   physics=self.service)
 
     def cars_the_road_carries(self) -> int:
         """How much traffic this road takes when nobody says a number.

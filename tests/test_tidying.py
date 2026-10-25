@@ -177,6 +177,14 @@ class TestStartingAFreshRace:
     def test_it_does_not_carry_the_last_races_leftover_time(self) -> None:
         session = Session(scenarios.straight().world())
         session.advance(0.007)               # less than one physics step
-        assert session._accumulated > 0.0  # noqa: SLF001 the physics time not yet stepped
         session.restart()
-        assert session._accumulated == 0.0  # noqa: SLF001 the physics time not yet stepped
+        before = session.world.physics.step_count
+        session.advance(0.007)               # with the leftover, a whole step
+        assert session.world.physics.step_count == before
+
+    def test_but_the_time_it_has_not_dropped_is_carried(self) -> None:
+        session = Session(scenarios.straight().world())
+        session.advance(0.007)
+        before = session.world.physics.step_count
+        session.advance(0.007)
+        assert session.world.physics.step_count == before + 1

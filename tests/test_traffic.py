@@ -12,7 +12,8 @@ is that number and a speed, which is why none of it needs a window to test.
 """
 import numpy as np
 import pytest
-from omi_physics.world import PhysicsWorld
+from OpenGLContext.physics.service import Physics
+from OpenGLContext.physics.settings import PhysicsDefinition
 
 from glisteel import models, scenarios
 from glisteel.game import build_parser
@@ -36,6 +37,11 @@ from glisteel.traffic import (
 from glisteel.world import Course, Structure
 
 LIMIT = 25.0
+
+
+def _service() -> Physics:
+    """The physics service a world steps through: inline, at the game's step."""
+    return Physics(PhysicsDefinition(mode='inline', tickHz=120.0, maxCatchUp=0.1))
 
 
 def _course(length=2000.0, count=201, closed=False):
@@ -299,11 +305,11 @@ class TestTrafficYouCanSeeAndHit:
     """
 
     def _fleet(self, **named):
-        world = PhysicsWorld()
+        service = _service()
         named.setdefault('course', _ring())
         named.setdefault('count', 4)
         named.setdefault('seed', 2)
-        return world, Traffic(physics=world, **named)
+        return service.world, Traffic(physics=service, **named)
 
     def test_each_car_gets_a_node_to_draw(self) -> None:
         _world, traffic = self._fleet()
@@ -353,6 +359,49 @@ class TestTrafficYouCanSeeAndHit:
         for _ in range(120):
             world.step(1.0 / 120.0)
         assert float(world.position[body][1]) == pytest.approx(height, abs=0.01)
+
+    def test_each_body_is_the_services_kinematic_body_of_the_cars_node(self) -> None:
+        service = _service()
+        traffic = Traffic(course=_ring(), count=3, seed=2, physics=service)
+        traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
+        for car in traffic.cars:
+            body = traffic.handle_of(car)
+            assert body.kind == 'kinematic'
+            assert service.body_for(traffic.node_of(car)) is body
+            assert service.world.bodies[traffic.body_of(car)] == body.uid
+
+    def test_the_node_is_posed_by_the_service_not_by_the_traffic(self) -> None:
+        service = _service()
+        traffic = Traffic(course=_ring(), count=1, seed=2, physics=service)
+        traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
+        car = traffic.cars[0]
+        service.frame(0.0)
+        assert tuple(traffic.node_of(car).translation) == pytest.approx(
+            tuple(traffic._centre(car)), abs=1e-3)  # noqa: SLF001 where a traffic car is drawn
+
+    def test_a_car_drawn_without_physics_is_posed_about_its_middle(self) -> None:
+        traffic = Traffic(course=_ring(), count=1, seed=2)
+        traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
+        car = traffic.cars[0]
+        assert tuple(traffic.node_of(car).translation) == pytest.approx(
+            tuple(traffic._centre(car)), abs=1e-3)  # noqa: SLF001 where a traffic car is drawn
+
+    def test_a_halted_fleet_carries_no_velocity(self) -> None:
+        world, traffic = self._fleet(count=2)
+        traffic.update(np.array([300.0, 0.0, 0.0]), 0.1)
+        assert max(float(np.linalg.norm(world.linear_velocity[body]))
+                   for body in traffic.bodies) > 1.0
+        traffic.halt()
+        assert max(float(np.linalg.norm(world.linear_velocity[body]))
+                   for body in traffic.bodies) == 0.0
+
+    def test_a_retired_cars_body_is_out_of_the_world_at_once(self) -> None:
+        world, traffic = self._fleet(count=3, reach=400.0)
+        traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
+        before = [traffic.handle_of(car) for car in traffic.cars]
+        traffic.update(np.array([-300.0, 0.0, 0.0]), 1.0)
+        assert [body for body in before if not body.alive]
+        assert world.live_body_count == len(traffic.cars)
 
     def test_without_physics_it_still_draws(self) -> None:
         traffic = Traffic(course=_ring(), count=2, seed=2)
@@ -559,9 +608,9 @@ class TestStandingOnTheRoad:
     """
 
     def _fleet(self, course=None):
-        world = PhysicsWorld()
-        return world, Traffic(course=course or _ring(), count=1, seed=2,
-                              physics=world)
+        service = _service()
+        return service.world, Traffic(course=course or _ring(), count=1, seed=2,
+                                      physics=service)
 
     def test_a_car_rides_the_road_it_is_on(self) -> None:
         _world, traffic = self._fleet()
@@ -650,8 +699,7 @@ class TestWhatTheTrafficIsMadeOf:
 
     def test_a_van_is_as_big_to_hit_as_it_is_to_see(self) -> None:
         """The collider comes from the kind's own dimensions, not one box for all."""
-        world = PhysicsWorld()
-        traffic = self._traffic(physics=world, count=10)
+        traffic = self._traffic(physics=_service(), count=10)
         traffic.update((0.0, 0.0, 0.0), 0.1)
         sizes = {car.kind.name: traffic.collider_size(car) for car in traffic.cars}
         assert len(set(sizes.values())) > 1
@@ -660,12 +708,14 @@ class TestWhatTheTrafficIsMadeOf:
             assert size == pytest.approx(kind.size(), abs=1e-6)
 
     def test_it_stands_on_the_road_rather_than_in_it(self) -> None:
-        """The model's origin is where it meets the road."""
+        """The node is the body's, at the car's middle; the model hangs half
+        the car's height below it, so its origin is where it meets the road."""
         traffic = self._traffic(count=1)
         traffic.update((0.0, 0.0, 0.0), 0.1)
         car = traffic.cars[0]
-        assert traffic.node_of(car).translation[1] == pytest.approx(
-            float(car.position()[1]), abs=1e-6)
+        node = traffic.node_of(car)
+        origin = float(node.translation[1]) + float(node.children[0].translation[1])
+        assert origin == pytest.approx(float(car.position()[1]), abs=1e-5)
 
 
 def _names(node, out=None):

@@ -10,6 +10,8 @@ lives, so all of it can be driven a step at a time and read back.
 import numpy as np
 import pytest
 from omi_physics import model
+from OpenGLContext.physics.callbacks import physics_callback
+from OpenGLContext.physics.service import Physics
 
 from glisteel import scenarios
 from glisteel.driver import ALONGSIDE, Autopilot
@@ -113,6 +115,96 @@ class TestTheLoopRuns:
         driver.calls = 0
         session.advance(5.0)
         assert driver.calls <= int(MAXIMUM_CATCHUP / PHYSICS_STEP) + 1
+
+
+class _Counting:
+    """Counts the steps the physics service runs, from its before and after hooks."""
+
+    def __init__(self, service) -> None:
+        self.before = 0
+        self.after = 0
+        service.addEventHandler('before-step', function=self.count_before)
+        service.addEventHandler('after-step', function=self.count_after)
+
+    @physics_callback
+    def count_before(self, step) -> None:  # noqa: ARG002 a hook is handed the step
+        self.before += 1
+
+    @physics_callback
+    def count_after(self, step) -> None:  # noqa: ARG002 a hook is handed the step
+        self.after += 1
+
+
+class _Failing:
+    """A driver whose controls raise."""
+
+    def controls(self, session, dt):  # noqa: ARG002 a driver's controls(session, dt)
+        raise ValueError('the driver gave up')
+
+
+class TestThePhysicsServiceStepsTheWorld:
+    """The world is stepped by an inline physics service with no window or
+    context, and the rules of the run are its before-step and after-step hooks."""
+
+    def test_the_service_is_inline_at_the_fixed_step(self) -> None:
+        service = _session().world.service
+        assert isinstance(service, Physics)
+        assert service.definition.mode == 'inline'
+        assert 1.0 / float(service.definition.tickHz) == PHYSICS_STEP
+        assert float(service.definition.maxCatchUp) == MAXIMUM_CATCHUP
+
+    def test_the_arrays_the_game_reads_are_the_services_world(self) -> None:
+        world = _session().world
+        assert world.physics is world.service.world
+
+    def test_a_frame_is_the_steps_the_service_ran(self) -> None:
+        session = _session()
+        steps = _Counting(session.world.service)
+        session.advance(FRAME)
+        assert (steps.before, steps.after) == (2, 2)
+
+    def test_the_world_clock_is_the_steps_taken(self) -> None:
+        session = _session()
+        before = session.world.physics.step_count
+        _drive(session, 1.0)
+        assert session.world.physics.step_count - before == pytest.approx(
+            1.0 / PHYSICS_STEP, abs=1)
+
+    def test_the_rules_are_not_run_by_the_hooks_of_a_settling_car(self) -> None:
+        """Dropping the car onto the grid steps the world without the driver."""
+        driver = _Pedals()
+        session = _session(driver=driver)
+        driver.calls = 0
+        session.restart()
+        assert driver.calls == 0
+
+    def test_gravity_is_the_figure_the_world_was_built_with(self) -> None:
+        """Not a single-precision copy of it, which a node's field would hold."""
+        assert _session().world.physics.gravity.gravity == 9.81
+
+    def test_a_frame_poses_each_traffic_cars_node_where_its_body_is(self) -> None:
+        session = _session(traffic=3)
+        session.advance(FRAME)
+        traffic = session.world.traffic
+        assert traffic.cars
+        for car in traffic.cars:
+            drawn = np.asarray(traffic.node_of(car).translation, dtype='d')
+            body = np.asarray(session.world.physics.position[traffic.body_of(car)])
+            assert float(np.linalg.norm(drawn - body)) < 1e-3
+
+    def test_a_driver_that_fails_stops_the_frame_it_failed_in(self) -> None:
+        session = _session(driver=_Failing())
+        with pytest.raises(ValueError, match='gave up'):
+            session.advance(FRAME)
+
+    def test_a_failure_is_reported_once_and_the_next_frame_runs(self) -> None:
+        driver = _Pedals(throttle=1.0)
+        session = _session(driver=driver)
+        session.driver = _Failing()
+        with pytest.raises(ValueError):
+            session.advance(FRAME)
+        session.driver = driver
+        session.advance(FRAME)
 
 
 class TestWhatTheCameraSees:

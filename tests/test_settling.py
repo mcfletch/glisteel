@@ -13,19 +13,9 @@ from glisteel import scenarios
 from glisteel.session import PHYSICS_STEP, SETTLE_SECONDS, Session
 
 
-class _Counted:
-    """A physics world that says how many steps were taken through it."""
-
-    def __init__(self, real):
-        self._real = real
-        self.steps = 0
-
-    def step(self, dt):
-        self.steps += 1
-        return self._real.step(dt)
-
-    def __getattr__(self, name):
-        return getattr(self._real, name)
+def _steps(world) -> int:
+    """How many steps the world has been taken through."""
+    return int(world.physics.step_count)
 
 
 @pytest.fixture
@@ -74,22 +64,20 @@ class TestItDoesNotSimulateAFallItCouldHaveAvoided:
     BUDGET = int(SETTLE_SECONDS / PHYSICS_STEP)
 
     def test_building_a_session_costs_a_fraction_of_the_budget(self, world) -> None:
-        world.physics = _Counted(world.physics)
         Session(world)
-        assert world.physics.steps < self.BUDGET // 3, \
-            'took %d of %d steps' % (world.physics.steps, self.BUDGET)
+        assert _steps(world) < self.BUDGET // 3, \
+            'took %d of %d steps' % (_steps(world), self.BUDGET)
 
     def test_a_restart_costs_a_fraction_of_it_too(self, world) -> None:
         session = Session(world)
-        world.physics = _Counted(world.physics)
+        built = _steps(world)
         session.restart()
-        assert world.physics.steps < self.BUDGET // 3, \
-            'took %d of %d steps' % (world.physics.steps, self.BUDGET)
+        assert _steps(world) - built < self.BUDGET // 3, \
+            'took %d of %d steps' % (_steps(world) - built, self.BUDGET)
 
     def test_it_still_gives_the_car_time_to_land(self, world) -> None:
-        world.physics = _Counted(world.physics)
         Session(world)
-        assert world.physics.steps > 5
+        assert _steps(world) > 5
 
     def test_a_world_that_cannot_say_where_its_ground_is_still_works(self) -> None:
         """Nothing under the grid: the car is dropped from the old height."""

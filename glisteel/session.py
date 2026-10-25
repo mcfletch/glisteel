@@ -22,10 +22,13 @@ Swapping :attr:`Session.driver` mid-run hands the car over.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
+from OpenGLContext.physics.callbacks import physics_callback
+from OpenGLContext.physics.records import Step
 from OpenGLContext.telemetry import NOT_RECORDING
 
 from glisteel.assist import STRENGTH, Straighten
@@ -41,13 +44,15 @@ log = logging.getLogger(__name__)
 
 __all__ = ['Controller', 'HoldOff', 'Readings', 'Result', 'Session',
            'AHEAD_REACH',
-           'BUMPED', 'BUMP_AGAIN', 'MAXIMUM_CATCHUP', 'PHYSICS_STEP',
+           'BUMPED', 'BUMP_AGAIN', 'MAXIMUM_CATCHUP', 'PHYSICS_RATE', 'PHYSICS_STEP',
            'RACE_LAPS', 'SAMPLE_SECONDS', 'STUCK_SECONDS', 'STUCK_SPEED']
 
-#: The physics step. Fixed, and finer than a frame: a vehicle held up by
-#: springs is stiff, and integrating it at whatever the display manages makes
-#: the car bounce on a fast machine and sink through the road on a slow one.
-PHYSICS_STEP = 1.0 / 120.0
+#: The physics rate, in steps a second, and the step it makes. Fixed, and finer
+#: than a frame: a vehicle held up by springs is stiff, and integrating it at
+#: whatever the display manages makes the car bounce on a fast machine and sink
+#: through the road on a slow one.
+PHYSICS_RATE = 120.0
+PHYSICS_STEP = 1.0 / PHYSICS_RATE
 
 #: The most simulation one frame may catch up on. Past this the game runs slow
 #: rather than spiralling: a frame that tries to make up a lost second takes
@@ -290,7 +295,15 @@ class Session:
         self.run = Run(laps=laps)
         #: The steering the game puts in while the player is not steering.
         self.assist = Straighten(course, strength=assist)
-        self._accumulated = 0.0
+        #: The service that steps the world, inline, with the run's rules as
+        #: its before-step and after-step hooks.
+        self.physics = world.service
+        self._wanted: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._failure: Exception | None = None
+        self._before: Callable[[Step], None] = self._drive_the_step
+        self._after: Callable[[Step], None] = self._rule_on_the_step
+        self.physics.addEventHandler('before-step', function=self._before_step)
+        self.physics.addEventHandler('after-step', function=self._after_step)
         self._stuck_for = 0.0
         self._ended_at: str | None = None
         #: Where this run writes down what it did, for a failure nobody
@@ -583,36 +596,15 @@ class Session:
 
         Returns where to watch the run from. ``elapsed`` is real time since the
         last frame, clamped to :data:`MAXIMUM_CATCHUP` so a slow frame leaves
-        the game running slow rather than spiralling.
+        the game running slow rather than spiralling. The physics service steps
+        the world by it: whole steps of :data:`PHYSICS_STEP`, the rest carried
+        to the next frame, and the controls sampled inside each step. A step's
+        hooks that raise stop the frame, after the service has finished its
+        steps, with what they raised.
         """
         elapsed = min(max(float(elapsed), 0.0), MAXIMUM_CATCHUP)
-        # The controls are sampled inside the fixed step, not once a frame. A
-        # steering loop that only runs when a frame is drawn is a controller at
-        # the frame rate, and on a slow frame it holds full lock for a quarter
-        # of a second and puts the car on its roof.
-        self._accumulated += elapsed
-        while self._accumulated >= PHYSICS_STEP:
-            self._read_the_ground(PHYSICS_STEP)
-            wanted = self._controls(PHYSICS_STEP)
-            # The race's own state, stepped on the physics clock so a start
-            # sequence counts the same on any machine, and asked *before* the
-            # controls are applied so the step the flag falls on is already
-            # being driven.
-            self.run.update(PHYSICS_STEP, laps=len(self.timing.laps),
-                            ended=self.ended)
-            self.car.control(*self.run.allow(*wanted))
-            self.car.update(PHYSICS_STEP)
-            self.world.physics.step(PHYSICS_STEP)
-            # Inside the step, and immediately after it: what the car hit is
-            # answered by the step that resolved it, and a frame is several
-            # steps. Asked once a frame instead, a crash registers or does not
-            # according to where the frames happened to fall.
-            self._bumped.tick(PHYSICS_STEP)
-            self._touched.tick(PHYSICS_STEP)
-            self._watch_for_a_crash()
-            self._watch_for_a_bump()
-            self._sample_the_drive(PHYSICS_STEP, wanted)
-            self._accumulated -= PHYSICS_STEP
+        self.physics.step(elapsed)
+        self._raise_what_a_step_raised()
         self.car.follow(elapsed)
         # After the steps, so it hears the car as the frame leaves it, and on
         # the frame's own elapsed time rather than the fixed step: gains move
@@ -629,6 +621,8 @@ class Session:
             else:
                 self.world.traffic.update(self.car.position, elapsed,
                                           speed=self.car.speed())
+        # The traffic's nodes are its bodies' nodes: the service poses them.
+        self.physics.frame(0.0)
         self._recover_if_stuck(elapsed)
         self._mark_the_end()
         pose = self.camera.update(self.car, elapsed)
@@ -648,6 +642,73 @@ class Session:
             if not self.run.over:
                 self._carry_on()
         return pose
+
+    # -- the fixed step ---------------------------------------------------------
+
+    @physics_callback
+    def _before_step(self, step: Step) -> None:
+        """Run what happens before the world steps: the controls and the car's forces."""
+        if self._failure is None:
+            self._guarded(self._before, step)
+
+    @physics_callback
+    def _after_step(self, step: Step) -> None:
+        """Run what is asked of the step just made, before the next one resolves it away."""
+        if self._failure is None:
+            self._guarded(self._after, step)
+
+    def _guarded(self, hook: Callable[[Step], None], step: Step) -> None:
+        """Run a hook and keep what it raises; the service would log it and carry on."""
+        try:
+            hook(step)
+        except Exception as error:  # noqa: BLE001 kept and raised again by _raise_what_a_step_raised
+            self._failure = error
+
+    def _raise_what_a_step_raised(self) -> None:
+        failure, self._failure = self._failure, None
+        if failure is not None:
+            raise failure
+
+    def _drive_the_step(self, step: Step) -> None:
+        """The race's half of a step before the world moves.
+
+        The controls are sampled here, inside the fixed step, not once a frame.
+        A steering loop that only runs when a frame is drawn is a controller at
+        the frame rate, and on a slow frame it holds full lock for a quarter of
+        a second and puts the car on its roof.
+        """
+        dt = step.dt
+        self._read_the_ground(dt)
+        self._wanted = wanted = self._controls(dt)
+        # The race's own state, stepped on the physics clock so a start
+        # sequence counts the same on any machine, and asked *before* the
+        # controls are applied so the step the flag falls on is already
+        # being driven.
+        self.run.update(dt, laps=len(self.timing.laps), ended=self.ended)
+        self.car.control(*self.run.allow(*wanted))
+        self.car.update(dt)
+
+    def _rule_on_the_step(self, step: Step) -> None:
+        """The race's half of a step once the world has moved.
+
+        Inside the step, and immediately after it: what the car hit is
+        answered by the step that resolved it, and a frame is several
+        steps. Asked once a frame instead, a crash registers or does not
+        according to where the frames happened to fall.
+        """
+        self._bumped.tick(step.dt)
+        self._touched.tick(step.dt)
+        self._watch_for_a_crash()
+        self._watch_for_a_bump()
+        self._sample_the_drive(step.dt, self._wanted)
+
+    def _hold_the_car_on_its_brake(self, step: Step) -> None:
+        """Settling: the car dropped onto the grid is held on the brake, with no driver."""
+        self.car.control(brake=1.0)
+        self.car.update(step.dt)
+
+    def _nothing_after(self, step: Step) -> None:
+        """Settling asks nothing of the race after a step."""
 
     def return_to_track(self) -> None:
         """Put the car back on the road, facing the right way, stopped.
@@ -672,7 +733,7 @@ class Session:
         # Nothing of the last race carries into this one: a part-step left over
         # would be simulated the moment the new one starts, and a hold-off or
         # a sample clock would pass over the new race's first seconds.
-        self._accumulated = 0.0
+        self.physics.drop_remainder()
         self._sampled = 0.0
         self._bumped.clear()
         self._touched.clear()
@@ -1031,12 +1092,15 @@ class Session:
         session is built and again on every restart, where it is a hitch the
         player sees.
         """
-        for _ in range(int(SETTLE_SECONDS / PHYSICS_STEP)):
-            self.car.control(brake=1.0)
-            self.car.update(PHYSICS_STEP)
-            self.world.physics.step(PHYSICS_STEP)
-            if self._standing_still():
-                break
+        self._before, self._after = self._hold_the_car_on_its_brake, self._nothing_after
+        try:
+            for _ in range(int(SETTLE_SECONDS / PHYSICS_STEP)):
+                self.physics.step(PHYSICS_STEP)
+                self._raise_what_a_step_raised()
+                if self._standing_still():
+                    break
+        finally:
+            self._before, self._after = self._drive_the_step, self._rule_on_the_step
         self.car.control()
         self.car.follow(PHYSICS_STEP)
         self.camera.reset()

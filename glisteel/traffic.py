@@ -14,7 +14,10 @@ and it costs a fraction of what a full vehicle simulation each would.
 A traffic car is *kinematic*: it drives its own position rather than being
 pushed around by contacts. What a player needs from it is that it is there and
 that hitting it hurts, and a road full of raycast vehicles buys neither of those
-for the four wheels a second of physics each.
+for the four wheels a second of physics each. Each is a kinematic body of the
+world's :class:`~OpenGLContext.physics.service.Physics` service, and the node
+that draws it is the body's node: the service poses it, so a frame of the
+service puts every car where its body is.
 """
 from __future__ import annotations
 
@@ -23,7 +26,9 @@ from collections.abc import KeysView
 from typing import Any
 
 import numpy as np
-from omi_physics import model
+from OpenGLContext.physics.body import Body
+from OpenGLContext.physics.proxy import Proxy
+from OpenGLContext.physics.service import Physics
 from OpenGLContext.scenegraph.transform import Transform
 
 from glisteel import models
@@ -651,7 +656,7 @@ class Traffic:
 
     def __init__(self, course: Any, count: int = CARS, reach: float = REACH,
                  limit: float | None = None, seed: int = 0,
-                 physics: Any = None, two_way: bool | None = None) -> None:
+                 physics: Physics | None = None, two_way: bool | None = None) -> None:
         self.course = course
         self.count = int(count)
         self.reach = float(reach)
@@ -671,6 +676,8 @@ class Traffic:
         self.limit = float(limit) if limit is not None else (
             posted / 3.6 if posted > 0.0 else SPEED_LIMIT)
         self.seed = int(seed)
+        #: The service whose world the cars' bodies are in, or None for traffic
+        #: that is only drawn.
         self.physics = physics
         #: Every car on the road right now.
         self.cars: list[TrafficCar] = []
@@ -682,17 +689,19 @@ class Traffic:
         self._was: np.ndarray | None = None
         self._drawn: dict[TrafficCar, Any] = {}
         self._scenes: dict[TrafficCar, Any] = {}
-        self._bodies: dict[TrafficCar, int] = {}
+        self._bodies: dict[TrafficCar, Body] = {}
         # Keyed on the car itself rather than on id(car): a car is hashable
         # by identity already, so the two behave the same -- except that an id
         # is reused once its object is collected, and a mapping outliving the
         # thing it describes is a bug that waits for the allocator.
-        #: The same mapping read the other way, for anything the physics has
-        #: answered about a body index -- what was hit, rather than what to hit.
+        #: The car of each body's slot in the world, for anything the physics
+        #: has answered about a body index -- what was hit, rather than what to
+        #: hit.
         self._by_body: dict[int, TrafficCar] = {}
+        self._slots: dict[TrafficCar, int] = {}
         #: One collider shape per kind, since a van and a hatchback are not the
         #: same thing to run into.
-        self._shapes: dict[str, Any] = {}
+        self._shapes: dict[str, Proxy] = {}
 
     def update(self, position: Any, dt: float, speed: float = 0.0) -> None:
         """Drive every car, retire the ones left behind, and put out more.
@@ -862,7 +871,11 @@ class Traffic:
         return station, float(np.dot(offset, self.course.across(index)))
 
     def body_of(self, car: TrafficCar) -> int:
-        """The physics body driving along under one car."""
+        """The slot of the body driving along under one car, in the physics world's arrays."""
+        return self._slots[car]
+
+    def handle_of(self, car: TrafficCar) -> Body:
+        """The physics service's kinematic body under one car."""
         return self._bodies[car]
 
     def car_of(self, body: int) -> TrafficCar | None:
@@ -917,8 +930,9 @@ class Traffic:
         """
         if self.physics is None:
             return
-        for body in self._by_body:
-            self.physics.linear_velocity[body] = 0.0
+        for body in self._bodies.values():
+            body.set_velocity((0.0, 0.0, 0.0))
+        self.physics.flush()
 
     def release(self) -> None:
         """Take every car off the road."""
@@ -933,21 +947,33 @@ class Traffic:
         of one colour is a convoy. The collider is the kind's own dimensions, so
         a van is as big to hit as it is to see.
         """
-        node = self._art(car)
+        node = self._body_node(car, self._art(car))
         self._drawn[car] = node
         self.node.children = list(self.node.children) + [node]
         if self.physics is None:
             return
-        shape = self._shapes.get(car.kind.name)
-        if shape is None:
-            shape = self.physics.add_shape(model.Shape.box(car.kind.size()))
-            self._shapes[car.kind.name] = shape
-        body = int(self.physics.add_body(
-            model.Motion(type=model.KINEMATIC, mass=1200.0),
-            collider=model.Collider(shape=shape),
-            position=tuple(self._centre(car))))
+        proxy = self._shapes.get(car.kind.name)
+        if proxy is None:
+            proxy = self._shapes[car.kind.name] = Proxy.box(car.kind.size())
+        # Kinematic bodies take no damping: the velocity written every frame is
+        # the speed the car drives at.
+        body = self.physics.add_kinematic(
+            node, proxy, translation=tuple(float(v) for v in self._centre(car)),
+            linear_damping=0.0, angular_damping=0.0)
+        slot = self.physics.index_of(body)
         self._bodies[car] = body
-        self._by_body[body] = car
+        self._slots[car] = slot
+        self._by_body[slot] = car
+
+    def _body_node(self, car: TrafficCar, art: Any) -> Transform:
+        """The node that is the car's body: at its middle, with the art hung from it.
+
+        A body is posed at the middle of its collider and the art's origin is
+        where the wheels meet the road, so the art hangs half the car's height
+        below the node.
+        """
+        return Transform(children=[Transform(
+            translation=(0.0, -car.kind.height / 2.0, 0.0), children=[art])])
 
     def _art(self, car: TrafficCar) -> Any:
         """One vehicle to look at, painted in this car's own colour.
@@ -992,13 +1018,13 @@ class Traffic:
             self.node.children = [one for one in self.node.children
                                   if one is not node]
         body = self._bodies.pop(car, None)
-        if body is not None:
-            self._by_body.pop(body, None)
-            if self.physics is not None:
-                self.physics.remove_body(body)
+        if body is not None and self.physics is not None:
+            self._by_body.pop(self._slots.pop(car), None)
+            body.remove()
+            self.physics.flush()
 
     def _follow(self) -> None:
-        """Put every car's node and body where the car now is, and how fast.
+        """Put every car's body where the car now is, and how fast.
 
         The **velocity** as well as the pose, because a kinematic body without
         one is a wall: the solver resolves against the difference between two
@@ -1008,18 +1034,24 @@ class Traffic:
         carries a car along between the frames this runs on -- the physics
         steps several times to each of them, and a pose written once a frame
         would otherwise stand still for all but the first.
+
+        The physics service poses the cars' nodes from their bodies. Traffic
+        with no physics poses its own nodes.
         """
         for car in self.cars:
             at = self._standing(car)
-            node = self._drawn.get(car)
-            if node is not None:
-                node.translation = tuple(float(v) for v in at)
-                node.rotation = (0.0, 1.0, 0.0, car.heading_angle())
+            heading = (0.0, 1.0, 0.0, car.heading_angle())
             body = self._bodies.get(car)
-            if body is not None and self.physics is not None:
-                self.physics.place_body(body, self._centre(car, at),
-                                        _yaw(car.heading_angle()))
-                self.physics.linear_velocity[body] = car.velocity()
+            if body is None:
+                node = self._drawn.get(car)
+                if node is not None:
+                    node.translation = tuple(float(v) for v in self._centre(car, at))
+                    node.rotation = heading
+                continue
+            body.set_transform(self._centre(car, at), heading)
+            body.set_velocity(car.velocity())
+        if self.physics is not None:
+            self.physics.flush()
 
     def _standing(self, car: TrafficCar) -> np.ndarray:
         """Where a car meets the road: its own position, on the surface."""
@@ -1141,12 +1173,6 @@ class Traffic:
 
 
 
-
-
-def _yaw(angle: float) -> tuple:
-    """A rotation about the vertical, as the quaternion a body wants."""
-    half = float(angle) / 2.0
-    return (0.0, float(np.sin(half)), 0.0, float(np.cos(half)))
 
 
 def _repaint(scene: Any, colour: tuple) -> None:

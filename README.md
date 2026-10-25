@@ -660,6 +660,18 @@ loop, not once a frame. A steering loop that only runs when a frame is drawn is
 a controller at the frame rate, and on a slow frame it holds full lock for a
 quarter of a second and puts the car on its roof.
 
+The world is stepped by OpenGLContext's `Physics` service, inline, with `tickHz`
+120 and `maxCatchUp` 0.1 (`RaceWorld.service`). It holds no GL and needs no
+window or context, so `trace.drive`, `glisteel-diagnose` and the tests step it
+the same way the game does. `Session.advance` hands the service the frame's
+time and the service runs the whole steps it holds, carrying the rest to the
+next frame. The run's rules are the service's hooks: the driver, the race clock
+and the car's forces run in `before-step`, and the crash and bump reads run in
+`after-step`, on the step that made the contact. The car's `RaycastVehicle` and
+the ground, road and prop colliders work on the service's `world` directly. Each
+traffic car is a kinematic body of the service, and its node is the body's node,
+which the service poses.
+
 ## How fast it runs
 
 Measured in this container on an RTX-class GPU, driving the autopilot, twenty
@@ -724,7 +736,9 @@ tests that assert how often a frame asks something.
 
 The run is separate from the window. `Session` holds the game -- fixed-step
 physics with the controls sampled inside it, the camera, the lap timing, and the
-rules about leaving the road and getting stuck -- and imports no OpenGL. Build
+rules about leaving the road and getting stuck -- and imports no OpenGL. It
+steps its world's `Physics` service (`world.service`), which has no window or
+context either. Build
 one, advance it a frame at a time, and read it back:
 
 ```python
@@ -798,12 +812,12 @@ says what the car met whether or not the rule above ended it.
 Two things follow from asking the physics rather than the geometry. The speed is
 the one between the *pair*, so a car ahead doing 100 km/h that you touch at 105
 has been hit at five, not at a hundred and five. And the reading is taken inside
-the fixed physics step, on the step that made the contact
-(`omi_physics`' `PhysicsWorld.impact_on`) — resolving a contact is precisely
-cancelling the velocity that measures how hard it was, so read a step later a
-square-on impact measures as nothing while a glancing one measures almost
-undiminished, and whether a crash registered would come down to where the frames
-happened to fall.
+the fixed physics step, on the step that made the contact: an `after-step` hook
+of the physics service reads `omi_physics`' `PhysicsWorld.impact_on`. Resolving
+a contact cancels the velocity that measures how hard it was, so read a step
+later a square-on impact measures as nothing while a glancing one measures
+almost undiminished, and whether a crash registered would come down to where the
+frames happened to fall.
 
 ### Steering, and what the game does about it
 
