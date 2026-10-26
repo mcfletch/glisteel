@@ -22,9 +22,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from omi_physics import model
-from omi_physics.raycast import raycast
-from omi_physics.world import PhysicsWorld
 from OpenGLContext.loaders import resolver
 from OpenGLContext.loaders.documentvalues import (
     DocumentValues,
@@ -36,8 +33,10 @@ from OpenGLContext.loaders.documentvalues import (
 from OpenGLContext.loaders.tiles3d import fetch
 from OpenGLContext.loaders.tiles3d.frustum import view_projection as frustum_matrix
 from OpenGLContext.loaders.tiles3d.props import baked_props
+from OpenGLContext.physics.body import Body
 from OpenGLContext.physics.heightfield import HeightFieldColliders
-from OpenGLContext.physics.props import PropColliders
+from OpenGLContext.physics.props import PropSource
+from OpenGLContext.physics.proxy import Proxy
 from OpenGLContext.physics.road import RoadColliders
 from OpenGLContext.physics.service import Physics
 from OpenGLContext.physics.settings import PhysicsDefinition
@@ -130,7 +129,7 @@ OPEN_SIGHT = 400.0
 #: is at the road's edge, so nothing outside the tube is seen at all.
 BESIDE = {'bridge': OPEN_SIGHT, 'causeway': OPEN_SIGHT, 'tunnel': 3.6}
 
-#: How far from the car loose stone is stood up in the physics world, in
+#: How far from the focus loose stone is stood up in the physics world, in
 #: metres. Much shorter than a boulder's reach: a stone is not something to be
 #: stopped by from a distance, it is what is under the wheel, and a world of
 #: them is thousands of bodies where a world's boulders are hundreds. Two
@@ -932,19 +931,58 @@ def _baked_luminaires(extras: JSONObject) -> Any:
     return found.reshape(-1, 3)
 
 
+def physics_definition() -> PhysicsDefinition:
+    """How the physics of a race steps: inline, at :data:`PHYSICS_RATE`, with no
+    scenery colliders.
+
+    Inline, because the car is a raycast vehicle that reads and writes the
+    world's arrays between steps. No scenery colliders, because what a car
+    meets is built from the road, the field and the props
+    (:meth:`RaceWorld._assemble`) rather than from the tiles that are drawn.
+    The game declares this as its context's physics; a world built with no
+    service makes a standalone one from it.
+    """
+    return PhysicsDefinition(enabled=True, mode='inline', tickHz=PHYSICS_RATE,
+                             maxCatchUp=MAXIMUM_CATCHUP, colliders='none')
+
+
+def standalone_physics(gravity: float = 9.81) -> Physics:
+    """A physics service of its own, for a world or a car with no context to run in.
+
+    Nothing frames it: its owner advances it with
+    :meth:`~OpenGLContext.physics.service.Physics.frame`.
+    """
+    physics = Physics(physics_definition())
+    # Not through the definition: its gravity is a single-precision field,
+    # and 9.81 stored as one is 9.8100004.
+    physics.gravity = (0.0, -abs(gravity), 0.0)
+    physics.flush()
+    return physics
+
+
 class RaceWorld:
     """A baked world, streaming, with a physics world under it.
 
     Build one, mount :attr:`terrain` in a scenegraph, and call :meth:`stream`
-    once a frame with wherever the camera is. The colliders follow the tiles, so
-    physics only ever knows about ground that is actually loaded -- which is why
-    :meth:`settled` exists: a car dropped before its tile arrives falls through
-    the world.
+    once a frame with wherever the camera is. The colliders are streamed around
+    the same point, so physics only ever holds the ground near it -- which is
+    why :meth:`settled` exists: a car dropped where nothing has been streamed
+    falls through the world.
+
+    The bodies are those of ``physics``, a
+    :class:`~OpenGLContext.physics.service.Physics` defined by
+    :func:`physics_definition`: the game's context's own service, or, where
+    none is given, a standalone one (:func:`standalone_physics`) that a
+    :class:`~glisteel.session.Session` advances itself. The road, the field,
+    the props and the stone are collider sources of that service
+    (:mod:`OpenGLContext.physics.sources`), focused on the point :meth:`stream`
+    was last given, so each body has a handle, its events and its marks in a
+    recorded session.
 
     A world whose ground is a *field* rather than a tree of tiles brings its own
-    colliders instead: the landscape is one height field, cut into chunks and
-    held near the car. It settles the moment it is built, because there is
-    nothing to wait for.
+    colliders: the landscape is one height field, cut into chunks and held near
+    the focus. It settles the moment it is built, because there is nothing to
+    wait for.
 
     ``traffic`` is how many other cars are on the road at once; zero is an empty
     circuit. They are kept near the player and topped up as they pass, so a lap
@@ -958,7 +996,8 @@ class RaceWorld:
 
     def __init__(self, tileset_path: str = '', memory: int = DEFAULT_MEMORY,
                  max_sse: float = DEFAULT_SSE, gravity: float = 9.81,
-                 traffic: int | None = 0, _nothing_to_stream: bool = False) -> None:
+                 traffic: int | None = 0, physics: Physics | None = None,
+                 _nothing_to_stream: bool = False) -> None:
         # A world built from a course has nothing to read and nothing to
         # stream, and says so here rather than by being constructed around
         # ``__init__`` -- which left two places that had to agree about what a
@@ -993,7 +1032,7 @@ class RaceWorld:
         self._assemble(courses_in(document), field=self.terrain.field,
                        props=_baked_props(extras, base), traffic=traffic,
                        gravity=gravity, luminaires=_baked_luminaires(extras),
-                       stones=_baked_stones(extras, base))
+                       stones=_baked_stones(extras, base), physics=physics)
         # The same holes the collider got -- the same object, not an equal one
         # -- so the hill a bore runs through is drawn with the opening the car
         # drives through rather than cut down to road level to fake one. Set
@@ -1004,8 +1043,8 @@ class RaceWorld:
 
     @classmethod
     def from_course(cls, courses: Any, field: Any = None, props: Any = (),
-                    traffic: int | None = 0,
-                    gravity: float = 9.81) -> RaceWorld:
+                    traffic: int | None = 0, gravity: float = 9.81,
+                    physics: Physics | None = None) -> RaceWorld:
         """A world made of a road and its ground, with no tiles to stream.
 
         Everything a car meets is here -- the carriageway swept from the
@@ -1016,34 +1055,37 @@ class RaceWorld:
 
         ``courses`` is one :class:`Course` or several, ``field`` the ground as
         a :class:`~OpenGLContext.scenegraph.terrain.heightfield.HeightField`,
-        and ``props`` whatever stands beside the road.
+        ``props`` whatever stands beside the road, and ``physics`` the service
+        the bodies are in, as for the constructor.
         """
         world = cls(_nothing_to_stream=True)
         world._assemble(
             [courses] if isinstance(courses, Course) else list(courses),
-            field=field, props=list(props), traffic=traffic, gravity=gravity)
+            field=field, props=list(props), traffic=traffic, gravity=gravity,
+            physics=physics)
         return world
 
     def _assemble(self, courses: list[Course], field: Any, props: list,
                   traffic: int | None, gravity: float,
-                  luminaires: Any = None, stones: list | None = None) -> None:
+                  luminaires: Any = None, stones: list | None = None,
+                  physics: Physics | None = None) -> None:
         """Stand up the physics, the surfaces, the obstacles and the traffic."""
-        #: The service that steps this world: inline, at the game's fixed step,
-        #: with no window or context. Colliders and the car add bodies to
-        #: :attr:`physics`, the world it steps.
-        self.service = Physics(PhysicsDefinition(
-            enabled=True, mode='inline', tickHz=PHYSICS_RATE,
-            maxCatchUp=MAXIMUM_CATCHUP))
-        # Not through the definition: its gravity is a single-precision field,
-        # and 9.81 stored as one is 9.8100004.
-        self.service.gravity = (0.0, -abs(gravity), 0.0)
-        self.service.flush()
-        self.physics = self.service.world
+        if physics is None:
+            physics = standalone_physics(gravity)
+        else:
+            physics.gravity = (0.0, -abs(gravity), 0.0)
+        #: The physics service the bodies of this world are in.
+        self.physics = physics
+        #: Where the colliders are streamed around: the point :meth:`stream`
+        #: was last given.
+        self.focus: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        #: The handle of each collider source, in the order they are asked.
+        self.sources: list[Any] = []
         self.courses = courses
         #: The landscape this world carries, or None where it has none.
         self.field = field
         #: The ground, when the world carries its landscape as a field. The
-        #: chunks near the car are in the physics world; the rest are not.
+        #: chunks near the focus are bodies; the rest are not.
         self.ground: Any = None
         #: Where the ground is not there, because a road runs inside it. One
         #: callable, handed to everything that has to agree about it: what is
@@ -1051,27 +1093,25 @@ class RaceWorld:
         #: answer is how that stays true.
         self.bores = self._bores()
         if field is not None:
-            self.ground = HeightFieldColliders(self.physics, field,
-                                               holes=self.bores)
+            self.ground = self._source(HeightFieldColliders(field, holes=self.bores))
         #: The carriageway, built from the course rather than from the tiles.
         self.roads: list[Any] = []
         for road in self.courses:
-            self.roads.append(RoadColliders(
-                self.physics, road.centreline, road.road_profile(),
+            self.roads.append(self._source(RoadColliders(
+                road.centreline, road.road_profile(),
                 closed=road.closed,
                 bank=road.bank if len(road.bank) else None,
                 widening=road.widening if len(road.widening) else None,
-                barriers=road.edges()))
+                barriers=road.edges())))
         #: The obstacles: boulders and whatever else a world puts in the way.
-        #: The ones near the car are in the physics world; the rest are not.
-        self.props = PropColliders(self.physics, props)
+        #: The ones near the focus are bodies; the rest are not.
+        self.props = self._source(PropSource(props))
         #: The loose stone on the hillsides. Ground rather than obstacles: a
         #: wheel rides over one and a walker stands on it, so each is a dome
         #: rather than a block, and they are held only as far out as a car can
         #: reach before the next update -- a world's stone is thousands of
         #: bodies where its boulders are hundreds.
-        self.stones = PropColliders(self.physics, stones or (),
-                                    reach=STONE_REACH)
+        self.stones = self._source(PropSource(stones or (), reach=STONE_REACH))
         #: The lamps in this world's bores, and which of them are worth a real
         #: light where the car is (:mod:`glisteel.lighting`).
         self.luminaires = Luminaires(luminaires)
@@ -1081,7 +1121,12 @@ class RaceWorld:
             traffic = self.cars_the_road_carries()
         if traffic and self.course is not None:
             self.traffic = Traffic(self.course, count=int(traffic),
-                                   physics=self.service)
+                                   physics=self.physics)
+
+    def _source(self, source: Any) -> Any:
+        """Add a collider source to the service, focused on :attr:`focus`; returns the source."""
+        self.sources.append(self.physics.add_collider_source(source, focus=lambda: self.focus))
+        return source
 
     def cars_the_road_carries(self) -> int:
         """How much traffic this road takes when nobody says a number.
@@ -1156,12 +1201,13 @@ class RaceWorld:
         tile in the world is a candidate to refine and to draw, including the
         half of it behind the car.
         """
-        if self.ground is not None:
-            self.ground.update(camera)
-        for road in self.roads:
-            road.update(camera)
-        self.props.update(camera)
-        self.stones.update(camera)
+        at = np.asarray(camera, dtype='d').reshape(-1)
+        self.focus = (float(at[0]), float(at[1]), float(at[2]))
+        # Asked now as well as in the service's frame, so a car stood on the
+        # spot a moment from now finds the ground there (:meth:`settled`).
+        for handle in self.sources:
+            handle.update()
+        self.physics.flush()
         if self.terrain is None:
             return None
         return self.terrain.update_for_camera(
@@ -1237,15 +1283,29 @@ class RaceWorld:
                      skip: Any = ()) -> float | None:
         """The height of the ground below a point, or None if nothing is there.
 
-        ``skip`` names bodies the ray passes through. **A car parked on the
-        spot being asked about is one of them**: without it the answer is the
-        roof of whatever is standing there, so a question asked twice about the
-        same grid slot walks up the car each time it is asked.
+        ``skip`` names the :class:`~OpenGLContext.physics.body.Body` handles the
+        ray passes through. **A car parked on the spot being asked about is one
+        of them**: without it the answer is the roof of whatever is standing
+        there, so a question asked twice about the same grid slot walks up the
+        car each time it is asked.
         """
         point = np.asarray(position, dtype='d')
-        hit = raycast(self.physics, point + np.array([0.0, 1.0, 0.0]),
-                      (0.0, -1.0, 0.0), max_distance=reach, skip=skip)
+        hit = self.physics.raycast(point + np.array([0.0, 1.0, 0.0]),
+                                   (0.0, -1.0, 0.0), max_distance=reach,
+                                   skip=list(skip))
         return None if hit is None else float(hit.point[1])
+
+    def release(self) -> None:
+        """Take this world's bodies out of the physics service: its colliders and its traffic.
+
+        For a world taken out of a context whose service goes on running.
+        Releasing twice is harmless.
+        """
+        for handle in self.sources:
+            handle.remove()
+        self.sources = []
+        if self.traffic is not None:
+            self.traffic.release()
 
     def shutdown(self) -> None:
         """Stop the terrain's workers: the tile loaders and the cover's scatter."""
@@ -1262,10 +1322,10 @@ class RaceWorld:
             self.terrain.dispose()
 
 
-def static_ground(world: PhysicsWorld, size: float = 400.0,
-                  height: float = 0.0) -> int:
+def static_ground(physics: Physics, size: float = 400.0,
+                  height: float = 0.0) -> Body:
     """A flat floor, for a test or a shakedown with no world to load."""
-    shape = world.add_shape(model.Shape.box((size, 2.0, size)))
-    return world.add_body(model.Motion(type=model.STATIC),
-                          collider=model.Collider(shape=shape),
-                          position=(0.0, height - 1.0, 0.0))
+    floor = physics.add_static(None, Proxy.box((size, 2.0, size)),
+                               translation=(0.0, height - 1.0, 0.0))
+    physics.flush()
+    return floor

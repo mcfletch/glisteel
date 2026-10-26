@@ -5,6 +5,14 @@ a rigid chassis on four spring-loaded rays. What is here is everything that
 makes it *this* car: the shape it is drawn as, the numbers that give it its
 handling, and the scenegraph nodes that follow the simulation each frame.
 
+The chassis is a dynamic body of the race's physics service, with a
+:class:`~OpenGLContext.physics.body.Body` handle (:attr:`Car.chassis`). The
+vehicle is not: the service has no vehicle yet, so the rays, the forces and the
+contact reads on the chassis go to the service's inline world
+(:attr:`~OpenGLContext.physics.service.Physics.world`) directly. That is the
+one place the game uses the world under the service, and the reason the race's
+physics steps inline.
+
 The car is drawn from the model :mod:`glisteel.models` names -- bodywork,
 interior and canopy as three named subtrees, and its wheels from their own
 files, so that four of them turn and roll. A model that will not load leaves
@@ -20,8 +28,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from omi_physics import model
 from omi_physics.vehicle import RaycastVehicle, VehicleTuning, car_wheels
+from OpenGLContext.physics.proxy import Proxy
+from OpenGLContext.physics.service import Physics
 from OpenGLContext.scenegraph.appearance import Appearance
 from OpenGLContext.scenegraph.pbrmesh import PBRMesh
 from OpenGLContext.scenegraph.physicalmaterial import PhysicalMaterial
@@ -30,7 +39,6 @@ from OpenGLContext.scenegraph.switch import Switch
 from OpenGLContext.scenegraph.transform import Transform
 
 from glisteel import models
-from glisteel.interfaces import PhysicsLike
 
 log = logging.getLogger(__name__)
 
@@ -130,34 +138,38 @@ class CarSpec:
 class Car:
     """A car in a world: its physics, its scenegraph, and its controls.
 
-    Add it to a :class:`~glisteel.world.RaceWorld`'s physics, mount
+    Add it to a :class:`~glisteel.world.RaceWorld`'s physics service, mount
     :attr:`node` in the scene, drive it with :meth:`control`, and call
     :meth:`update` once per physics step and :meth:`follow` once per frame.
+    The service steps inline: the vehicle reads and writes its world between
+    steps.
     Simulation and presentation are separate on purpose: physics runs at a fixed
     step and drawing runs at whatever the display manages.
     """
 
-    def __init__(self, physics: PhysicsLike, spec: CarSpec | None = None,
+    def __init__(self, physics: Physics, spec: CarSpec | None = None,
                  position: Any = (0.0, 2.0, 0.0), heading: float = 0.0) -> None:
         self.spec = spec or CarSpec()
-        #: The physics world this car is simulated in -- not the
+        #: The physics service this car is simulated in -- not the
         #: :class:`~glisteel.world.RaceWorld` it is driven in, which the car
         #: does not know about.
         self.physics = physics
-        world = physics    # named for the calls below, which are the world's
         # The lower body, not the whole car. A collider is centred on the body
         # it belongs to, so a box tall enough to take in the canopy would reach
         # as far below the floor as the canopy stands above it and catch on the
         # road the wheels are holding the car off. What the taller box would add
         # is a glass roof to hit things with; what it would cost is the car
         # riding on its own collider.
-        chassis = world.add_shape(model.Shape.box(
-            (BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH)))
-        self.body = world.add_body(
-            model.Motion(type=model.DYNAMIC, mass=self.spec.mass,
-                         angularDamping=0.4),
-            collider=model.Collider(shape=chassis), position=position)
-        self.vehicle = RaycastVehicle(world, self.body, self.spec.wheels(),
+        #: The chassis, as a body of the service.
+        self.chassis = physics.add_dynamic(
+            None, Proxy.box((BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH)),
+            mass=self.spec.mass, linear_damping=0.0, angular_damping=0.4,
+            translation=tuple(float(v) for v in position))
+        #: The world under the service, which the vehicle drives.
+        self.world = physics.world
+        #: The chassis's row in :attr:`world`'s arrays.
+        self.body = physics.slot_of(self.chassis)
+        self.vehicle = RaycastVehicle(self.world, self.body, self.spec.wheels(),
                                       self.spec.tuning)
         self.vehicle.place(position, heading)
         #: What poses the steering wheel, or None where the model carries no
@@ -207,8 +219,24 @@ class Car:
         whether the other car is coming or going.
         """
         found: np.ndarray = np.asarray(
-            self.physics.linear_velocity[self.body], dtype='d')
+            self.world.linear_velocity[self.body], dtype='d')
         return found
+
+    def struck(self, among: Any = None, above: float = 0.0) -> tuple[int, float] | None:
+        """What struck the chassis in the last step, and how fast the two closed.
+
+        ``among`` is the rows of the bodies to ask about, or None for any; the
+        answer is the row struck and the closing speed in metres a second, or
+        None for nothing closing faster than ``above``
+        (:meth:`omi_physics.world.PhysicsWorld.impact_on`).
+        """
+        found: tuple[int, float] | None = self.world.impact_on(
+            self.body, above=above, among=among)
+        return found
+
+    def remove(self) -> None:
+        """Take the chassis out of the physics service."""
+        self.chassis.remove()
 
     def forward(self) -> np.ndarray:
         return self.vehicle.forward()
@@ -223,7 +251,7 @@ class Car:
         """Move the scenegraph onto the simulation, and turn the wheels."""
         self.node.translation = tuple(float(v) for v in self.position)
         self.node.rotation = _axis_angle(
-            self.physics.orientation[self.body])
+            self.world.orientation[self.body])
         for index, (wheel, node) in enumerate(
                 zip(self.vehicle.wheels, self._wheel_nodes, strict=True)):
             local = np.asarray(wheel.spec.position, dtype='d')

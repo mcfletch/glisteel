@@ -13,12 +13,18 @@ import math
 
 import pytest
 import support
-from omi_physics.world import PhysicsWorld
 from OpenGLContext.loaders.tiles3d import fetch
 
 from glisteel import scenarios
 from glisteel.car import Car
-from glisteel.world import RaceWorld, _baked_luminaires, _baked_props, courses_in, static_ground
+from glisteel.world import (
+    RaceWorld,
+    _baked_luminaires,
+    _baked_props,
+    courses_in,
+    standalone_physics,
+    static_ground,
+)
 
 
 class TestABakedWorldIsReadOnce:
@@ -105,7 +111,7 @@ class TestTheWheelsDoNotWindUpForEver:
     precision it is drawn with. A long race is a lot of revolutions."""
 
     def test_the_roll_stays_within_one_turn(self) -> None:
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world)
         car = Car(world, position=(0.0, 1.0, 0.0))
         # Half an hour at a hundred and eighty, in one go.
@@ -115,7 +121,7 @@ class TestTheWheelsDoNotWindUpForEver:
             assert abs(spin) <= 2.0 * math.pi + 1e-9, spin
 
     def test_the_wheels_still_turn(self) -> None:
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world)
         car = Car(world, position=(0.0, 1.0, 0.0))
         for _ in range(240):                     # let it stand on its wheels
@@ -132,7 +138,7 @@ class TestTheWheelsDoNotWindUpForEver:
 
     def test_the_roll_is_continuous_across_the_wrap(self) -> None:
         """Wrapping must not put a step in the wheel's rotation."""
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world)
         car = Car(world, position=(0.0, 1.0, 0.0))
         car._wheel_spin = [math.pi - 0.01] * len(car.vehicle.wheels)  # noqa: SLF001 the spin angle the car keeps for each drawn wheel

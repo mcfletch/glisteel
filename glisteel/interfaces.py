@@ -21,8 +21,7 @@ from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
 
-__all__ = ['CarLike', 'CourseLike', 'PhysicsLike', 'SessionLike',
-           'VehicleLike']
+__all__ = ['CarLike', 'CourseLike', 'SessionLike', 'VehicleLike']
 
 
 @runtime_checkable
@@ -157,46 +156,6 @@ class CourseLike(Protocol):
         adds to it, so the edge a driver measures from is the edge the road
         has at that point rather than the one it has on average.
         """
-        ...                                      # pragma: no cover - a protocol
-
-
-@runtime_checkable
-class PhysicsLike(Protocol):
-    """The physics world a car is built into.
-
-    ``omi_physics``' own, named here so that what the car needs from it is
-    written down rather than discovered.
-    """
-
-    @property
-    def position(self) -> Any:
-        ...                                      # pragma: no cover - a protocol
-
-    @property
-    def orientation(self) -> Any:
-        ...                                      # pragma: no cover - a protocol
-
-    @property
-    def linear_velocity(self) -> Any:
-        ...                                      # pragma: no cover - a protocol
-
-    def add_shape(self, shape: Any) -> Any:
-        ...                                      # pragma: no cover - a protocol
-
-    def add_body(self, motion: Any, collider: Any = None,
-                 position: Any = None) -> Any:
-        ...                                      # pragma: no cover - a protocol
-
-    def place_body(self, i: int, position: Any = None,
-                   orientation: Any = None) -> Any:
-        ...                                      # pragma: no cover - a protocol
-
-    def impact_on(self, i: int, above: float = 0.0, skip_static: bool = False,
-                  among: Any = None) -> tuple[int, float] | None:
-        """What struck body ``i`` in the last step, and how fast it closed."""
-        ...                                      # pragma: no cover - a protocol
-
-    def step(self, dt: float) -> Any:
         ...                                      # pragma: no cover - a protocol
 
 

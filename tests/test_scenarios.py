@@ -12,10 +12,12 @@ import math
 
 import numpy as np
 import pytest
+from OpenGLContext.physics.body import Body
 
 from glisteel import scenarios
 from glisteel.car import Car
-from glisteel.world import Course
+from glisteel.session import PHYSICS_STEP
+from glisteel.world import Course, RaceWorld, standalone_physics
 
 STEP = 1.0 / 120.0
 
@@ -109,13 +111,52 @@ class TestWhatAScenarioCarries:
         assert scenarios.circuit().world().traffic is None
 
 
+class TestTheSurfacesAreBodiesOfTheService:
+    """The road, the ground and the boulders are collider sources of the
+    world's physics service, so each body has a handle."""
+
+    def _streamed(self, physics=None):
+        piece = scenarios.verge()
+        world = RaceWorld.from_course(piece.course(), field=piece.ground(),
+                                      props=piece.props(), physics=physics)
+        world.stream(tuple(float(v) for v in world.course.point(0)), 720.0)
+        return world
+
+    def test_a_ray_down_onto_the_road_meets_a_body(self) -> None:
+        world = self._streamed()
+        above = np.asarray(world.course.point(10), dtype='d') + (0.0, 5.0, 0.0)
+        hit = world.physics.raycast(above, (0.0, -1.0, 0.0), 20.0)
+        assert isinstance(hit.body, Body) and hit.body.kind == 'static'
+
+    def test_a_world_built_on_a_service_puts_its_bodies_there(self) -> None:
+        physics = standalone_physics()
+        world = self._streamed(physics)
+        assert world.physics is physics
+        assert physics.world.live_body_count > 0
+
+    def test_releasing_a_world_takes_its_bodies_out(self) -> None:
+        physics = standalone_physics()
+        world = self._streamed(physics)
+        world.release()
+        world.release()
+        physics.frame(PHYSICS_STEP)
+        physics.flush()
+        assert physics.world.live_body_count == 0
+
+    def test_a_streamed_body_is_dropped_when_the_focus_leaves_it(self) -> None:
+        world = self._streamed()
+        boulder = world.props.standing[0]
+        world.stream(tuple(float(v) for v in world.course.point(-1)), 720.0)
+        assert boulder not in world.props.standing
+
+
 def _settled(world, position, heading, seconds=2.0):
     """A car dropped at a point and left to find the ground."""
     world.stream(tuple(float(v) for v in position), 720.0)
     car = Car(world.physics, position=position, heading=heading)
     for _ in range(int(seconds / STEP)):
         car.update(STEP)
-        world.physics.step(STEP)
+        world.physics.frame(STEP)
     return car
 
 

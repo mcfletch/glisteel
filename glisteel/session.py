@@ -7,6 +7,14 @@ and getting stuck are applied. What draws any of that is somebody else's
 business: :class:`~glisteel.game.GlisteelContext` builds a session, feeds it the
 keyboard and draws what it says.
 
+The world is stepped by the physics service the
+:class:`~glisteel.world.RaceWorld` was built on, with the session's rules as
+its ``before-step`` and ``after-step`` handlers. In a context the context's
+frame steps it, after ``OnIdle``, and the game calls :meth:`Session.finish_frame`
+from a frame function added after it. A world with a standalone service is
+advanced by :meth:`Session.advance`, which runs the service's frame and then
+:meth:`Session.finish_frame`.
+
     >>> from glisteel import scenarios
     >>> from glisteel.session import Session
     >>> session = Session(scenarios.circuit().world())
@@ -246,7 +254,7 @@ class Result:
 
 
 class Session:
-    """One run of the game: build it, then :meth:`advance` it a frame at a time.
+    """One run of the game: build it, then advance it a frame at a time.
 
     ``world`` is what is being driven (:class:`~glisteel.world.RaceWorld`);
     ``driver`` is whoever is at the controls, and may be left out and set later.
@@ -255,6 +263,12 @@ class Session:
 
     ``view`` names the camera the run starts in; a caller changes it through
     :attr:`camera`.
+
+    A frame is the service's frame (the steps, with the controls, the car's
+    forces and the race's rules run inside each) followed by
+    :meth:`finish_frame`. :meth:`advance` makes both calls, for a world whose
+    service nothing else frames; :meth:`close` takes the car and the handlers
+    out of a service that goes on running.
     """
 
     def __init__(self, world: Any, spec: CarSpec | None = None,
@@ -296,14 +310,15 @@ class Session:
         #: The steering the game puts in while the player is not steering.
         self.assist = Straighten(course, strength=assist)
         #: The service that steps the world, inline, with the run's rules as
-        #: its before-step and after-step hooks.
-        self.physics = world.service
+        #: its before-step and after-step handlers.
+        self.physics = world.physics
         self._wanted: tuple[float, float, float] = (0.0, 0.0, 0.0)
         self._failure: Exception | None = None
         self._before: Callable[[Step], None] = self._drive_the_step
         self._after: Callable[[Step], None] = self._rule_on_the_step
-        self.physics.addEventHandler('before-step', function=self._before_step)
-        self.physics.addEventHandler('after-step', function=self._after_step)
+        self._handlers = [
+            self.physics.addEventHandler('before-step', function=self._before_step),
+            self.physics.addEventHandler('after-step', function=self._after_step)]
         self._stuck_for = 0.0
         self._ended_at: str | None = None
         #: Where this run writes down what it did, for a failure nobody
@@ -592,18 +607,28 @@ class Session:
     # -- the frame -------------------------------------------------------------
 
     def advance(self, elapsed: float) -> CameraPose:
-        """One frame: fixed-step physics, then camera, streaming and the rules.
+        """One frame of a world whose physics service nothing else frames.
 
-        Returns where to watch the run from. ``elapsed`` is real time since the
-        last frame, clamped to :data:`MAXIMUM_CATCHUP` so a slow frame leaves
-        the game running slow rather than spiralling. The physics service steps
-        the world by it: whole steps of :data:`PHYSICS_STEP`, the rest carried
-        to the next frame, and the controls sampled inside each step. A step's
-        hooks that raise stop the frame, after the service has finished its
-        steps, with what they raised.
+        Runs the service's frame and then :meth:`finish_frame`, and returns
+        where to watch the run from. ``elapsed`` is the time since the last
+        frame, clamped to :data:`MAXIMUM_CATCHUP` so a slow frame leaves the
+        game running slow rather than spiralling. The service steps the world
+        by it: whole steps of :data:`PHYSICS_STEP`, the rest carried to the
+        next frame, and the controls sampled inside each step.
         """
         elapsed = min(max(float(elapsed), 0.0), MAXIMUM_CATCHUP)
-        self.physics.step(elapsed)
+        self.physics.frame(elapsed)
+        return self.finish_frame(elapsed)
+
+    def finish_frame(self, elapsed: float) -> CameraPose:
+        """The rest of a frame, once the service has stepped the world: the car
+        followed, the traffic, the camera, the timing and the streaming.
+
+        Returns where to watch the run from. ``elapsed`` is the time the frame
+        stepped, in seconds. A step's handlers that raised stop the frame here,
+        with what they raised.
+        """
+        elapsed = min(max(float(elapsed), 0.0), MAXIMUM_CATCHUP)
         self._raise_what_a_step_raised()
         self.car.follow(elapsed)
         # After the steps, so it hears the car as the frame leaves it, and on
@@ -621,8 +646,6 @@ class Session:
             else:
                 self.world.traffic.update(self.car.position, elapsed,
                                           speed=self.car.speed())
-        # The traffic's nodes are its bodies' nodes: the service poses them.
-        self.physics.frame(0.0)
         self._recover_if_stuck(elapsed)
         self._mark_the_end()
         pose = self.camera.update(self.car, elapsed)
@@ -710,6 +733,19 @@ class Session:
     def _nothing_after(self, step: Step) -> None:
         """Settling asks nothing of the race after a step."""
 
+    def close(self) -> None:
+        """Take the car and the session's handlers out of the physics service.
+
+        For a run ended in a context whose service goes on running; the world
+        releases its own bodies (:meth:`glisteel.world.RaceWorld.release`).
+        Closing twice is harmless.
+        """
+        for handler in self._handlers:
+            if handler is not None:
+                handler.cancel()
+        self._handlers = []
+        self.car.remove()
+
     def return_to_track(self) -> None:
         """Put the car back on the road, facing the right way, stopped.
 
@@ -787,9 +823,9 @@ class Session:
         found = self.world.ground_under(standing, skip=self._car_bodies())
         return None if found is None else float(found)
 
-    def _car_bodies(self) -> tuple[int, ...]:
+    def _car_bodies(self) -> tuple[Any, ...]:
         """The bodies the car occupies, for a ray that must not stop on it."""
-        return () if self.car is None else (int(self.car.body),)
+        return () if self.car is None else (self.car.chassis,)
 
     def _replace(self) -> None:
         """Stand the car on the road nearest where it got to, stopped."""
@@ -853,7 +889,7 @@ class Session:
         if self.run.over:
             return
         traffic = self.world.traffic
-        struck = self.world.physics.impact_on(self.car.body, above=BUMPED)
+        struck = self.car.struck(above=BUMPED)
         if struck is None:
             return
         body, closing = struck
@@ -949,7 +985,7 @@ class Session:
         worked out from how near the two are and how fast: they touched or they
         did not, and how hard is the speed they were closing at along the
         contact when they met
-        (:meth:`omi_physics.world.PhysicsWorld.impact_on`).
+        (:meth:`~glisteel.car.Car.struck`).
 
         That moment is the only one the number survives -- resolving a contact
         is exactly cancelling the velocity that measures it, so a square-on
@@ -970,8 +1006,7 @@ class Session:
         traffic = self.world.traffic
         if traffic is None or self.run.over:
             return
-        struck = self.world.physics.impact_on(self.car.body,
-                                              among=traffic.bodies)
+        struck = self.car.struck(among=traffic.bodies)
         if struck is None:
             return
         body, closing = struck
@@ -1091,11 +1126,15 @@ class Session:
         simulating a car that was already still. That is spent once when a
         session is built and again on every restart, where it is a hitch the
         player sees.
+
+        The service's frame is run here one step at a time, in the call that
+        builds or restarts the session, because the car is handed over standing
+        rather than dropped in front of the player over the next frames.
         """
         self._before, self._after = self._hold_the_car_on_its_brake, self._nothing_after
         try:
             for _ in range(int(SETTLE_SECONDS / PHYSICS_STEP)):
-                self.physics.step(PHYSICS_STEP)
+                self.physics.frame(PHYSICS_STEP)
                 self._raise_what_a_step_raised()
                 if self._standing_still():
                     break

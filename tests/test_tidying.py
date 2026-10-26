@@ -178,13 +178,13 @@ class TestStartingAFreshRace:
         session = Session(scenarios.straight().world())
         session.advance(0.007)               # less than one physics step
         session.restart()
-        before = session.world.physics.step_count
+        before = session.world.physics.world.step_count
         session.advance(0.007)               # with the leftover, a whole step
-        assert session.world.physics.step_count == before
+        assert session.world.physics.world.step_count == before
 
     def test_but_the_time_it_has_not_dropped_is_carried(self) -> None:
         session = Session(scenarios.straight().world())
         session.advance(0.007)
-        before = session.world.physics.step_count
+        before = session.world.physics.world.step_count
         session.advance(0.007)
-        assert session.world.physics.step_count == before + 1
+        assert session.world.physics.world.step_count == before + 1

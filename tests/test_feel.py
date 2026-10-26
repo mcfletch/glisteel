@@ -15,7 +15,6 @@ import functools
 
 import numpy as np
 import pytest
-from omi_physics.world import PhysicsWorld
 from OpenGLContext.scenegraph import basenodes as _bn  # noqa: F401
 
 import tests.test_driver as td
@@ -296,7 +295,7 @@ class TestItSlidesRatherThanRolls:
     """
 
     def _flat(self, spec=None):
-        world = PhysicsWorld()
+        world = td.standalone_physics()
         td.static_ground(world, size=3000.0)
         return world, Car(world, spec, position=(0.0, 2.0, 0.0))
 

@@ -1035,21 +1035,22 @@ class Traffic:
         steps several times to each of them, and a pose written once a frame
         would otherwise stand still for all but the first.
 
-        The physics service poses the cars' nodes from their bodies. Traffic
-        with no physics poses its own nodes.
+        Each car's node is put where its body is put, so it is drawn there in
+        the frame this runs in; the physics service poses it from the body
+        after each frame's steps.
         """
         for car in self.cars:
             at = self._standing(car)
             heading = (0.0, 1.0, 0.0, car.heading_angle())
+            centre = self._centre(car, at)
+            node = self._drawn.get(car)
+            if node is not None:
+                node.translation = tuple(float(v) for v in centre)
+                node.rotation = heading
             body = self._bodies.get(car)
-            if body is None:
-                node = self._drawn.get(car)
-                if node is not None:
-                    node.translation = tuple(float(v) for v in self._centre(car, at))
-                    node.rotation = heading
-                continue
-            body.set_transform(self._centre(car, at), heading)
-            body.set_velocity(car.velocity())
+            if body is not None:
+                body.set_transform(centre, heading)
+                body.set_velocity(car.velocity())
         if self.physics is not None:
             self.physics.flush()
 

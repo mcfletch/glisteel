@@ -10,7 +10,6 @@ import math
 
 import numpy as np
 import pytest
-from omi_physics.world import PhysicsWorld
 from OpenGLContext.loaders.assets import bounds
 from OpenGLContext.scenegraph.shape import Shape
 from OpenGLContext.scenegraph.switch import Switch
@@ -29,14 +28,14 @@ from glisteel.car import (
     wheel_mesh,
 )
 from glisteel.game import race_fog
-from glisteel.world import VIEW_DISTANCE, static_ground
+from glisteel.world import VIEW_DISTANCE, standalone_physics, static_ground
 
 STEP = 1.0 / 120.0
 
 
 @pytest.fixture
 def floor():
-    world = PhysicsWorld()
+    world = standalone_physics()
     # Wide enough to hold a full-throttle run: this car settles at about 73
     # metres a second, so half a minute of it covers better than two
     # kilometres, and a car that reaches the edge falls off the world and
@@ -86,7 +85,7 @@ class TestTheCar:
     def test_it_knows_when_it_is_on_its_roof(self, floor) -> None:
         car = Car(floor, position=(0, 1.0, 0))
         assert not car.upside_down()
-        floor.place_body(car.body, orientation=(0.0, 0.0, 1.0, 0.0))      # half turn about Z
+        floor.world.place_body(car.body, orientation=(0.0, 0.0, 1.0, 0.0))      # half turn about Z
         assert car.upside_down()
 
     def test_the_scenegraph_follows_the_simulation(self, floor) -> None:

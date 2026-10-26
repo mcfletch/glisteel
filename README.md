@@ -661,16 +661,32 @@ a controller at the frame rate, and on a slow frame it holds full lock for a
 quarter of a second and puts the car on its roof.
 
 The world is stepped by OpenGLContext's `Physics` service, inline, with `tickHz`
-120 and `maxCatchUp` 0.1 (`RaceWorld.service`). It holds no GL and needs no
-window or context, so `trace.drive`, `glisteel-diagnose` and the tests step it
-the same way the game does. `Session.advance` hands the service the frame's
-time and the service runs the whole steps it holds, carrying the rest to the
-next frame. The run's rules are the service's hooks: the driver, the race clock
-and the car's forces run in `before-step`, and the crash and bump reads run in
-`after-step`, on the step that made the contact. The car's `RaycastVehicle` and
-the ground, road and prop colliders work on the service's `world` directly. Each
-traffic car is a kinematic body of the service, and its node is the body's node,
-which the service poses.
+120, `maxCatchUp` 0.1 and no scenery colliders (`glisteel.world.physics_definition`).
+In the game it is the window's own service, `context.physics`: the context's
+frame steps it after `OnIdle`, and the window finishes the run's frame from a
+render-queue frame function added after it (`Session.finish_frame`). A world
+built with no service makes a standalone one (`standalone_physics`), which holds
+no GL and needs no window, so `trace.drive`, `glisteel-diagnose` and the tests
+advance it with `Session.advance`: the service's frame, whole steps with the
+rest carried to the next frame, then `finish_frame`. The run's rules are the
+service's step handlers: the driver, the race clock and the car's forces run in
+`before-step`, and the crash and bump reads run in `after-step`, on the step that
+made the contact.
+
+What the car meets is bodies of the service, each with a `Body` handle, so a ray
+answers with the body it hit and a recorded session journals their collisions.
+The road, the ground, the boulders and the loose stone are the engine's collider
+sources (`RoadColliders`, `HeightFieldColliders`, `PropSource`), streamed in and
+out around the point `RaceWorld.stream` was last given. Each traffic car is a
+kinematic body of the service. The car's chassis is a dynamic body of the service
+too (`Car.chassis`).
+
+The car's vehicle is the one use of the world under the service. The service has
+no vehicle yet, so the `RaycastVehicle`'s rays and forces, and the `impact_on`
+reads of what struck the chassis (`Car.struck`), work on the service's inline
+`world` directly. That is why the race's physics steps inline; it moves onto the
+service's vehicle when there is one (phase 6 of the engine's
+`plans/NATIVE-PHYSICS.md`).
 
 ## How fast it runs
 
@@ -736,10 +752,10 @@ tests that assert how often a frame asks something.
 
 The run is separate from the window. `Session` holds the game -- fixed-step
 physics with the controls sampled inside it, the camera, the lap timing, and the
-rules about leaving the road and getting stuck -- and imports no OpenGL. It
-steps its world's `Physics` service (`world.service`), which has no window or
-context either. Build
-one, advance it a frame at a time, and read it back:
+rules about leaving the road and getting stuck -- and imports no OpenGL. A
+world built with no service has a standalone `Physics` service
+(`world.physics`), with no window or context either. Build one, advance it a
+frame at a time, and read it back:
 
 ```python
 from glisteel import scenarios
@@ -813,7 +829,8 @@ Two things follow from asking the physics rather than the geometry. The speed is
 the one between the *pair*, so a car ahead doing 100 km/h that you touch at 105
 has been hit at five, not at a hundred and five. And the reading is taken inside
 the fixed physics step, on the step that made the contact: an `after-step` hook
-of the physics service reads `omi_physics`' `PhysicsWorld.impact_on`. Resolving
+of the physics service reads `omi_physics`' `PhysicsWorld.impact_on` through
+`Car.struck`. Resolving
 a contact cancels the velocity that measures how hard it was, so read a step
 later a square-on impact measures as nothing while a glancing one measures
 almost undiminished, and whether a crash registered would come down to where the

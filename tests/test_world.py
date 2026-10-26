@@ -7,7 +7,6 @@ import os
 
 import numpy as np
 import pytest
-from omi_physics.world import PhysicsWorld
 from OpenGLContext.loaders.tiles3d.sample import build_sample_tileset
 from OpenGLContext.scenegraph.props import Prop, props_table
 from OpenGLContext.scenegraph.road import SIGHT_REACH
@@ -17,7 +16,15 @@ from OpenGLContext.scenegraph.terrain import HeightField
 from glisteel import game
 from glisteel.car import Car
 from glisteel.traffic import TrafficCar
-from glisteel.world import Course, RaceWorld, Structure, courses_in, load_courses, static_ground
+from glisteel.world import (
+    Course,
+    RaceWorld,
+    Structure,
+    courses_in,
+    load_courses,
+    standalone_physics,
+    static_ground,
+)
 
 
 class TestWhereALapBegins:
@@ -267,7 +274,7 @@ class TestTheStoneUnderfoot:
     def test_and_it_is_a_dome_rather_than_a_block(self, tmp_path) -> None:
         world = _race(_world_with_stones(tmp_path))
         world.stream((0.0, 2.0, 0.0), 1080.0)
-        shape = world.physics.shapes[world.physics.collider_shape[0]]
+        shape = world.physics.world.shapes[world.physics.world.collider_shape[0]]
         assert shape.type == 'sphere'
 
     def test_streaming_away_takes_it_down(self, tmp_path) -> None:
@@ -383,7 +390,7 @@ class TestTheGridFacesDownTheRoad:
     def test_a_placed_car_faces_along_the_road(self) -> None:
         course = self._diagonal()
         start, heading = course.grid_position(index=0, height=1.0)
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world, size=2000.0)
         car = Car(world, position=start, heading=heading)
         along = course.point(1) - course.point(0)

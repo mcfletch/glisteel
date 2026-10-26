@@ -185,7 +185,7 @@ def world_for(named: str, traffic: int | None) -> RaceWorld:
         made = piece.world(traffic=0)
         if traffic is None or traffic > 0:
             made.traffic = Traffic(
-                made.course, physics=made.service,
+                made.course, physics=made.physics,
                 count=(made.cars_the_road_carries() if traffic is None
                        else int(traffic)))
         return made

@@ -9,8 +9,7 @@ import math
 
 import numpy as np
 import pytest
-from omi_physics import model
-from omi_physics.world import PhysicsWorld
+from OpenGLContext.physics.proxy import Proxy
 
 from glisteel.car import Car
 from glisteel.driver import (
@@ -24,7 +23,7 @@ from glisteel.driver import (
     DriverStyle,
 )
 from glisteel.race import RaceTiming
-from glisteel.world import Course, static_ground
+from glisteel.world import Course, standalone_physics, static_ground
 
 STEP = 1.0 / 120.0
 
@@ -159,7 +158,7 @@ class TestItActuallyGetsRound:
     @pytest.mark.slow
     def test_it_drives_a_lap_of_a_flat_circuit(self) -> None:
         """The whole thing together: a real car, real physics, a real lap."""
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world, size=2000.0)
         course = _oval(radius_x=160.0, radius_z=110.0)
         start, heading = course.grid_position(height=1.0)
@@ -178,7 +177,7 @@ class TestItActuallyGetsRound:
 
     @pytest.mark.slow
     def test_it_stays_on_the_road_while_it_does(self) -> None:
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world, size=2000.0)
         course = _oval(radius_x=160.0, radius_z=110.0)
         start, heading = course.grid_position(height=1.0)
@@ -242,13 +241,11 @@ class TestItGetsOverTheHills:
                 a = i * resolution + j
                 faces += [(a, a + 1, a + resolution),
                           (a + 1, a + resolution + 1, a + resolution)]
-        shape = world.add_shape(
-            model.Shape.trimesh(points, np.asarray(faces, dtype='i')))
-        world.add_body(model.Motion(type=model.STATIC),
-                       collider=model.Collider(shape=shape))
+        world.add_static(None, Proxy.trimesh(points, np.asarray(faces, dtype='i')))
+        world.flush()
 
     def _drive(self, seconds=150.0):
-        world = PhysicsWorld()
+        world = standalone_physics()
         self._ground(world)
         course = self._course()
         start, heading = course.grid_position(height=1.0)
@@ -284,7 +281,7 @@ class TestHoldingTheLine:
     corrects the error it can see under itself."""
 
     def _lap(self, course, style=None, seconds=45.0):
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world, size=3000.0)
         start, heading = course.grid_position(height=1.0)
         car = Car(world, position=start, heading=heading)
@@ -315,7 +312,7 @@ class TestHoldingTheLine:
         assert self._lap(course, seconds=25.0) < 1.0
 
     def test_a_car_put_off_the_line_comes_back_to_it(self) -> None:
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world, size=3000.0)
         course = _straight(points=400, spacing=5.0)
         start, heading = course.grid_position(height=1.0)
@@ -483,7 +480,7 @@ class TestHowFarBackItSits:
     def _settled(self, lead_speed, seconds=70.0):
         """How far back it settles behind a car going at a steady speed."""
         course = _straight(points=1200, spacing=5.0)
-        world = PhysicsWorld()
+        world = standalone_physics()
         static_ground(world, size=8000.0)
         start, heading = course.grid_position(height=1.0)
         car = Car(world, position=start, heading=heading)

@@ -10,11 +10,10 @@ it.
 import numpy as np
 import pytest
 from omi_physics.raycast import raycast
-from omi_physics.world import PhysicsWorld
 from OpenGLContext.physics.road import RoadColliders
 from OpenGLContext.scenegraph.road import RoadProfile, bank_profile
 
-from glisteel.world import Course, courses_in
+from glisteel.world import Course, courses_in, standalone_physics
 
 
 def _line(count=41, length=400.0):
@@ -99,6 +98,16 @@ class TestHowFastABankedCourseSaysItsCornersAre:
         assert self._bent(0.3).caution_speed(20) > self._bent(0.0).caution_speed(20)
 
 
+def _swept(at, *arguments, **named):
+    """The world a road's colliders are swept into, with the focus at ``at``."""
+    physics = standalone_physics()
+    physics.add_collider_source(RoadColliders(*arguments, **named),
+                                focus=lambda: tuple(float(v) for v in at))
+    physics.frame(0.0)
+    physics.flush()
+    return physics.world
+
+
 class TestTheColliderUnderTheWheels:
     """The surface the car rides is swept from the course, and the course is
     what everything else places a car by. If the two disagree on a banked
@@ -113,10 +122,8 @@ class TestTheColliderUnderTheWheels:
         course = Course(name='r', centreline=line, carriageway_width=7.2,
                         total_width=12.6, closed=False, length=471.0,
                         bank=bank(line))
-        world = PhysicsWorld()
-        RoadColliders(world, line, course.road_profile(), closed=False,
-                      bank=course.bank).update(line[30])
-        return course, world
+        return course, _swept(line[30], line, course.road_profile(), closed=False,
+                              bank=course.bank)
 
     def _gaps(self, bank):
         """How far the collider is from where the course says the road is."""
@@ -147,9 +154,8 @@ class TestTheColliderUnderTheWheels:
         road's own width times the lean."""
         course, _world = self._corner(
             lambda line: np.full(len(line), 0.10))
-        flat = PhysicsWorld()
-        RoadColliders(flat, course.centreline, course.road_profile(),
-                      closed=False).update(course.centreline[30])
+        flat = _swept(course.centreline[30], course.centreline, course.road_profile(),
+                      closed=False)
         want = course.lane_point(30, 3.0)
         hit = raycast(flat, np.array([want[0], want[1] + 5.0, want[2]]),
                       np.array([0.0, -1.0, 0.0]), 20.0)
@@ -185,9 +191,7 @@ class TestARoadThatIsWiderInPlaces:
         a collider at the road's nominal width is a wall down each edge of the
         extra tarmac."""
         line = _line()
-        world = PhysicsWorld()
-        RoadColliders(world, line, closed=False,
-                      widening=np.full(len(line), 4.0)).update(line[20])
+        world = _swept(line[20], line, closed=False, widening=np.full(len(line), 4.0))
         # Out past the road's own carriageway edge, where the extra lane is.
         out = RoadProfile().carriageway_width / 2.0 + 1.5
         hit = raycast(world, np.array([out, 5.0, -200.0]),
@@ -197,8 +201,7 @@ class TestARoadThatIsWiderInPlaces:
 
     def test_a_road_of_one_width_is_swept_where_it_always_was(self) -> None:
         line = _line()
-        plain, wide = (RoadColliders(PhysicsWorld(), line, closed=False,
-                                     widening=extra)
+        plain, wide = (RoadColliders(line, closed=False, widening=extra)
                        for extra in (None, np.zeros(len(line))))
         plain.update(line[20])
         wide.update(line[20])

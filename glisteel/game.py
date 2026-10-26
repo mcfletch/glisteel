@@ -16,17 +16,20 @@ Keys::
     escape              the menu
     F2                  save a screenshot
 
-The world streams itself in around the car and hands each tile it loads to the
-physics as a static collider, so the car drives on exactly the triangles that
-are drawn. The car is a rigid body on four spring-loaded rays
-(:class:`~omi_physics.vehicle.RaycastVehicle`); everything about how it feels
-is in :class:`~glisteel.car.CarSpec`.
+The world streams itself in around the car, and the surfaces the car meets --
+the road, the ground and what stands on it -- are bodies of the window's
+physics service (``context.physics``), built from the road and the field rather
+than from the tiles that are drawn. The car is a rigid body on four
+spring-loaded rays (:class:`~omi_physics.vehicle.RaycastVehicle`); everything
+about how it feels is in :class:`~glisteel.car.CarSpec`.
 
 The run is not in here. The loop -- fixed-step physics, the camera, the lap
 timing and the rules about leaving the road -- is
 :class:`~glisteel.session.Session`, which needs no window and can be driven a
 step at a time by a test. What is here is the window: the scene it draws, the
-keys it delivers, and where it points the view.
+keys it delivers, and where it points the view. The context's frame steps the
+physics after ``OnIdle``, and the window finishes the session's frame from a
+frame function that runs after it.
 """
 from __future__ import annotations
 
@@ -85,7 +88,7 @@ from glisteel.preferences import Preferences
 from glisteel.records import Records
 from glisteel.session import RACE_LAPS, Session
 from glisteel.steering import CONTROLS, KeyboardDriver, MouseWheel
-from glisteel.world import RaceWorld
+from glisteel.world import RaceWorld, physics_definition
 
 log = logging.getLogger(__name__)
 
@@ -144,7 +147,8 @@ class GlisteelContext(RecordingMixin, Context):
     windowSystemName = 'glfw'
     #: No navigation: the chase camera is the one thing that moves the view,
     #: and the arrow keys steer the car.
-    contextDefinition = ContextDefinition(navigation=None)
+    contextDefinition = ContextDefinition(navigation=None,
+                                          physics=physics_definition())
 
     #: What this run was asked for. Checked once, at the command line.
     config: Options = None      # type: ignore[assignment]
@@ -196,6 +200,10 @@ class GlisteelContext(RecordingMixin, Context):
         self._show_hud()
         self._bind_keys()
         self.sg = SceneGraph(children=[environment.horizon_background()])
+        # Made now, so its frame is added to the render queue before the
+        # session's: the session finishes a frame the physics has stepped.
+        _ = self.physics
+        self.renderQueue.on_frame(self._finish_frame)
         if not content.art_is_here():
             self.show_first_run()
             return
@@ -302,9 +310,10 @@ class GlisteelContext(RecordingMixin, Context):
     def _world_for(self, track: Any) -> Any:     # pragma: no cover - needs a window
         """The world a track carries, or the reason it is not one to race on."""
         world = RaceWorld(track.tileset, max_sse=self.config.sse,
-                          traffic=self.config.traffic)
+                          traffic=self.config.traffic, physics=self.physics)
         fault = opening_fault(world, track)
         if fault is not None:
+            world.release()
             world.shutdown()
             raise ValueError(fault)
         return world
@@ -373,6 +382,8 @@ class GlisteelContext(RecordingMixin, Context):
     def close(self) -> None:                     # pragma: no cover - needs a window
         """Put away whatever world is loaded."""
         if self.session is not None:
+            self.session.close()
+            self.session.world.release()
             self.session.world.shutdown()
             self.session.world.dispose()
         self.session = None
@@ -617,22 +628,26 @@ class GlisteelContext(RecordingMixin, Context):
     # -- the frame -------------------------------------------------------------
 
     def OnIdle(self, *arguments: Any) -> int:         # pragma: no cover - needs a window  # noqa: ARG002 the engine's idle callback
-        now = systemTime()
-        elapsed = now - self._clock
-        self._clock = now
         if self.session is not None:
-            self.advance(elapsed)
+            self.session.viewport = self.getViewPort()
         # Here rather than in the draw: a download is not a thing being drawn,
         # and the frame loop runs whether or not a race does.
         self.pollDownloads()
         self.triggerRedraw(1)
         return 1
 
+    def _finish_frame(self) -> None:             # pragma: no cover - needs a window
+        """The run's share of the frame, after the context's physics has stepped it."""
+        now = systemTime()
+        elapsed = now - self._clock
+        self._clock = now
+        if self.session is not None:
+            self.advance(elapsed)
+
     def advance(self, elapsed: float) -> None:   # pragma: no cover - needs a window
-        """One frame of the run, and the window pointed at what it says."""
+        """The rest of one frame of the run, and the window pointed at what it says."""
         assert self.session is not None
-        self.session.viewport = self.getViewPort()
-        pose = self.session.advance(elapsed)
+        pose = self.session.finish_frame(elapsed)
         self._aim(pose)
         self._move_the_lights()
         self._update_hud()

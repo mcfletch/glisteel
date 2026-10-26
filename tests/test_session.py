@@ -9,8 +9,9 @@ lives, so all of it can be driven a step at a time and read back.
 
 import numpy as np
 import pytest
-from omi_physics import model
+from OpenGLContext.physics.body import Body
 from OpenGLContext.physics.callbacks import physics_callback
+from OpenGLContext.physics.proxy import Proxy
 from OpenGLContext.physics.service import Physics
 
 from glisteel import scenarios
@@ -143,31 +144,63 @@ class _Failing:
 
 
 class TestThePhysicsServiceStepsTheWorld:
-    """The world is stepped by an inline physics service with no window or
-    context, and the rules of the run are its before-step and after-step hooks."""
+    """The world is stepped by an inline physics service, and the rules of the
+    run are its before-step and after-step handlers."""
 
     def test_the_service_is_inline_at_the_fixed_step(self) -> None:
-        service = _session().world.service
+        service = _session().world.physics
         assert isinstance(service, Physics)
         assert service.definition.mode == 'inline'
         assert 1.0 / float(service.definition.tickHz) == PHYSICS_STEP
         assert float(service.definition.maxCatchUp) == MAXIMUM_CATCHUP
 
-    def test_the_arrays_the_game_reads_are_the_services_world(self) -> None:
-        world = _session().world
-        assert world.physics is world.service.world
+    def test_the_arrays_the_car_reads_are_the_services_world(self) -> None:
+        session = _session()
+        assert session.car.world is session.world.physics.world
 
     def test_a_frame_is_the_steps_the_service_ran(self) -> None:
         session = _session()
-        steps = _Counting(session.world.service)
+        steps = _Counting(session.world.physics)
         session.advance(FRAME)
         assert (steps.before, steps.after) == (2, 2)
 
+    def test_finishing_a_frame_steps_nothing(self) -> None:
+        """In a context the context's frame steps the world, and the game
+        finishes the frame after it."""
+        session = _session()
+        steps = _Counting(session.world.physics)
+        before = session.world.physics.world.step_count
+        session.finish_frame(FRAME)
+        assert (steps.before, steps.after) == (0, 0)
+        assert session.world.physics.world.step_count == before
+
+    def test_a_frame_of_the_service_and_a_finished_frame_are_an_advance(self) -> None:
+        stepped, advanced = _session(driver=_Pedals()), _session(driver=_Pedals())
+        for _ in range(30):
+            stepped.physics.frame(FRAME)
+            stepped.finish_frame(FRAME)
+            advanced.advance(FRAME)
+        assert np.array_equal(stepped.car.position, advanced.car.position)
+
+    def test_the_chassis_is_a_body_of_the_service(self) -> None:
+        session = _session()
+        assert isinstance(session.car.chassis, Body)
+        assert session.physics.slot_of(session.car.chassis) == session.car.body
+        assert session.physics.body_at(session.car.body) is session.car.chassis
+
+    def test_closing_takes_the_car_and_the_rules_out_of_the_service(self) -> None:
+        session = _session(driver=_Pedals())
+        physics = session.physics
+        session.close()
+        session.close()
+        assert not session.car.chassis.alive
+        assert not physics.handlers.has_step_handlers()
+
     def test_the_world_clock_is_the_steps_taken(self) -> None:
         session = _session()
-        before = session.world.physics.step_count
+        before = session.world.physics.world.step_count
         _drive(session, 1.0)
-        assert session.world.physics.step_count - before == pytest.approx(
+        assert session.world.physics.world.step_count - before == pytest.approx(
             1.0 / PHYSICS_STEP, abs=1)
 
     def test_the_rules_are_not_run_by_the_hooks_of_a_settling_car(self) -> None:
@@ -180,7 +213,7 @@ class TestThePhysicsServiceStepsTheWorld:
 
     def test_gravity_is_the_figure_the_world_was_built_with(self) -> None:
         """Not a single-precision copy of it, which a node's field would hold."""
-        assert _session().world.physics.gravity.gravity == 9.81
+        assert _session().world.physics.world.gravity.gravity == 9.81
 
     def test_a_frame_poses_each_traffic_cars_node_where_its_body_is(self) -> None:
         session = _session(traffic=3)
@@ -189,7 +222,7 @@ class TestThePhysicsServiceStepsTheWorld:
         assert traffic.cars
         for car in traffic.cars:
             drawn = np.asarray(traffic.node_of(car).translation, dtype='d')
-            body = np.asarray(session.world.physics.position[traffic.body_of(car)])
+            body = np.asarray(session.world.physics.world.position[traffic.body_of(car)])
             assert float(np.linalg.norm(drawn - body)) < 1e-3
 
     def test_a_driver_that_fails_stops_the_frame_it_failed_in(self) -> None:
@@ -538,8 +571,8 @@ def _traffic_at(session, across, station=45.0, speed=8.0, heading=1):
 
 def _hold(session, speed):
     """Put the car back at ``speed`` along its own nose, keeping its rise."""
-    upright = float(session.world.physics.linear_velocity[session.car.body][1])
-    session.world.physics.linear_velocity[session.car.body] = (
+    upright = float(session.world.physics.world.linear_velocity[session.car.body][1])
+    session.world.physics.world.linear_velocity[session.car.body] = (
         session.car.forward() * float(speed) + np.array([0.0, upright, 0.0]))
 
 
@@ -562,7 +595,7 @@ def _touching(session, other):
     """Whether the car and that one are in contact this step."""
     pair = {session.car.body, session.world.traffic.body_of(other)}
     return any({contact.a, contact.b} == pair
-               for contact in session.world.physics.contacts)
+               for contact in session.world.physics.world.contacts)
 
 
 def _listening(session):
@@ -813,7 +846,7 @@ class TestWhereARestartStandsTheCar:
         """Where the road's own surface is under the grid."""
         standing, _ = session.course.grid_position(
             session.grid, height=1.0, lane=session.lane)
-        return session.world.ground_under(standing, skip=(session.car.body,))
+        return session.world.ground_under(standing, skip=(session.car.chassis,))
 
     def _slab_over_the_grid(self, session, rise):
         """Ground arriving over what was there, as a finer tile does."""
@@ -821,12 +854,9 @@ class TestWhereARestartStandsTheCar:
             session.grid, height=0.0, lane=session.lane)
         top = self._grid_height(session) + rise
         physics = session.world.physics
-        shape = physics.add_shape(model.Shape.box((40.0, 2.0, 40.0)))
-        physics.add_body(
-            model.Motion(type=model.STATIC),
-            collider=model.Collider(shape=shape),
-            position=(float(standing[0]), top - 1.0, float(standing[2])))
-        physics.refit_aabbs()
+        physics.add_static(None, Proxy.box((40.0, 2.0, 40.0)),
+                           translation=(float(standing[0]), top - 1.0, float(standing[2])))
+        physics.flush()
 
     def test_the_grid_is_measured_again_on_a_restart(self) -> None:
         session = _grid()
@@ -851,7 +881,7 @@ class TestWhereARestartStandsTheCar:
             session.grid, height=1.0, lane=session.lane)
         on_the_car = session.world.ground_under(standing)
         on_the_road = session.world.ground_under(standing,
-                                                 skip=(session.car.body,))
+                                                 skip=(session.car.chassis,))
         assert on_the_car is not None and on_the_road is not None
         assert on_the_car > on_the_road
 
@@ -870,7 +900,7 @@ class TestACarAheadIsACarRatherThanAWall:
         session.advance(FRAME)
         body = session.world.traffic.body_of(other)
         assert float(np.linalg.norm(
-            session.world.physics.linear_velocity[body])) == pytest.approx(
+            session.world.physics.world.linear_velocity[body])) == pytest.approx(
                 26.0, abs=0.5)
 
     def test_and_can_be_traced_back_from_the_body_that_was_hit(self) -> None:
@@ -899,12 +929,12 @@ class TestACarAheadIsACarRatherThanAWall:
         other = _traffic_at(session, session.across())
         assert _drive_into(session, 40.0) == 'HIT A CAR'
         body = session.world.traffic.body_of(other)
-        stopped = session.world.physics.position[body].copy()
+        stopped = session.world.physics.world.position[body].copy()
         drawn = np.asarray(session.world.traffic.node_of(other).translation)
         for _ in range(120):
             session.advance(FRAME)
         assert float(np.linalg.norm(
-            session.world.physics.position[body] - stopped)) < 0.1
+            session.world.physics.world.position[body] - stopped)) < 0.1
         assert float(np.linalg.norm(
             np.asarray(session.world.traffic.node_of(other).translation)
             - drawn)) < 0.1
@@ -934,7 +964,7 @@ class TestACarThatIsNotGoingAnywhereIsRecovered:
             lambda: moved.append(True))
         for _ in range(int(seconds / FRAME)):
             session.car.control(throttle=throttle, brake=brake)
-            session.world.physics.linear_velocity[session.car.body] = 0.0
+            session.world.physics.world.linear_velocity[session.car.body] = 0.0
             session._recover_if_stuck(FRAME)  # noqa: SLF001 the recovery step alone, without the frame loop
         return moved
 
