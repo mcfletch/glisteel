@@ -694,11 +694,9 @@ class Traffic:
         # by identity already, so the two behave the same -- except that an id
         # is reused once its object is collected, and a mapping outliving the
         # thing it describes is a bug that waits for the allocator.
-        #: The car of each body's slot in the world, for anything the physics
-        #: has answered about a body index -- what was hit, rather than what to
-        #: hit.
-        self._by_body: dict[int, TrafficCar] = {}
-        self._slots: dict[TrafficCar, int] = {}
+        #: The car of each body, for anything the physics has answered about
+        #: a body -- what was hit, rather than what to hit.
+        self._by_body: dict[Body, TrafficCar] = {}
         #: One collider shape per kind, since a van and a hatchback are not the
         #: same thing to run into.
         self._shapes: dict[str, Proxy] = {}
@@ -870,29 +868,25 @@ class Traffic:
         offset = point - self.course.point(index)
         return station, float(np.dot(offset, self.course.across(index)))
 
-    def body_of(self, car: TrafficCar) -> int:
-        """The slot of the body driving along under one car, in the physics world's arrays."""
-        return self._slots[car]
-
     def handle_of(self, car: TrafficCar) -> Body:
         """The physics service's kinematic body under one car."""
         return self._bodies[car]
 
-    def car_of(self, body: int) -> TrafficCar | None:
+    def car_of(self, body: Body | None) -> TrafficCar | None:
         """Which car a physics body belongs to, or None for anything else.
 
-        What the physics answers with is a body index, so this is how a caller
-        turns "something was hit" into "which car" -- and None is the ordinary
-        answer for the road, a bank or a bridge parapet.
+        What the physics answers with is a body, so this is how a caller turns
+        "something was hit" into "which car" -- and None is the ordinary answer
+        for the road, a bank or a bridge parapet.
         """
-        return self._by_body.get(int(body))
+        return None if body is None else self._by_body.get(body)
 
     @property
-    def bodies(self) -> KeysView[int]:
+    def bodies(self) -> KeysView[Body]:
         """The physics bodies these cars are, for asking the world about them.
 
-        A set to test membership against, which is how a question about the
-        traffic is put to something that knows only body indices.
+        A set to test membership against, and the ``among`` a question about
+        the traffic is put to the physics with.
         """
         return self._by_body.keys()
 
@@ -960,10 +954,11 @@ class Traffic:
         body = self.physics.add_kinematic(
             node, proxy, translation=tuple(float(v) for v in self._centre(car)),
             linear_damping=0.0, angular_damping=0.0)
-        slot = self.physics.index_of(body)
+        # Applied now rather than at the next step, so the car's queries this
+        # frame meet the new body.
+        self.physics.flush()
         self._bodies[car] = body
-        self._slots[car] = slot
-        self._by_body[slot] = car
+        self._by_body[body] = car
 
     def _body_node(self, car: TrafficCar, art: Any) -> Transform:
         """The node that is the car's body: at its middle, with the art hung from it.
@@ -1019,7 +1014,7 @@ class Traffic:
                                   if one is not node]
         body = self._bodies.pop(car, None)
         if body is not None and self.physics is not None:
-            self._by_body.pop(self._slots.pop(car), None)
+            self._by_body.pop(body, None)
             body.remove()
             self.physics.flush()
 

@@ -14,6 +14,7 @@ camera watches from, the lap timing, and the HUD.
 
 ``world``    a baked world: its tiles, its physics, and the roads it carries
 ``car``      the car -- its body, its wheels, and how it is drawn
+``omi_vehicle`` the car's raycast vehicle, on the world under the physics service
 ``camera``   where the player watches from
 ``race``     lap timing that a shortcut does not fool
 ``hud``      the four numbers a driver acts on

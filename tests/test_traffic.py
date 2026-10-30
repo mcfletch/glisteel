@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from OpenGLContext.physics.service import Physics
 from OpenGLContext.physics.settings import PhysicsDefinition
+from OpenGLContext.testing import physics as engine
 
 from glisteel import models, scenarios
 from glisteel.game import build_parser
@@ -42,6 +43,11 @@ LIMIT = 25.0
 def _service() -> Physics:
     """The physics service a world steps through: inline, at the game's step."""
     return Physics(PhysicsDefinition(mode='inline', tickHz=120.0, maxCatchUp=0.1))
+
+
+def _row(traffic, car) -> int:
+    """The row of a traffic car's body in the engine's arrays."""
+    return engine.slot_of(traffic.physics, traffic.handle_of(car))
 
 
 def _course(length=2000.0, count=201, closed=False):
@@ -309,7 +315,8 @@ class TestTrafficYouCanSeeAndHit:
         named.setdefault('course', _ring())
         named.setdefault('count', 4)
         named.setdefault('seed', 2)
-        return service.world, Traffic(physics=service, **named)
+        traffic = Traffic(physics=service, **named)
+        return engine.inspect(service), traffic
 
     def test_each_car_gets_a_node_to_draw(self) -> None:
         _world, traffic = self._fleet()
@@ -325,7 +332,7 @@ class TestTrafficYouCanSeeAndHit:
         world, traffic = self._fleet(count=1)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         car = traffic.cars[0]
-        at = world.position[traffic.body_of(car)]
+        at = world.position[_row(traffic, car)]
         assert float(np.linalg.norm(np.asarray(at)[[0, 2]]
                                     - car.position()[[0, 2]])) < 0.2
 
@@ -333,9 +340,9 @@ class TestTrafficYouCanSeeAndHit:
         world, traffic = self._fleet(count=1)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         car = traffic.cars[0]
-        before = np.asarray(world.position[traffic.body_of(car)]).copy()
+        before = np.asarray(world.position[_row(traffic, car)]).copy()
         traffic.update(np.array([300.0, 0.0, 0.0]), 1.0)
-        after = np.asarray(world.position[traffic.body_of(car)])
+        after = np.asarray(world.position[_row(traffic, car)])
         assert float(np.linalg.norm(after - before)) > 3.0
 
     def test_a_retired_car_takes_its_body_with_it(self) -> None:
@@ -354,7 +361,7 @@ class TestTrafficYouCanSeeAndHit:
         """Kinematic: it drives its own position, contacts do not move it."""
         world, traffic = self._fleet(count=1)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
-        body = traffic.body_of(traffic.cars[0])
+        body = _row(traffic, traffic.cars[0])
         height = float(world.position[body][1])
         for _ in range(120):
             world.step(1.0 / 120.0)
@@ -368,7 +375,7 @@ class TestTrafficYouCanSeeAndHit:
             body = traffic.handle_of(car)
             assert body.kind == 'kinematic'
             assert service.body_for(traffic.node_of(car)) is body
-            assert service.world.bodies[traffic.body_of(car)] == body.uid
+            assert engine.inspect(service).bodies[_row(traffic, car)] == body.uid
 
     def test_the_node_is_posed_by_the_service_not_by_the_traffic(self) -> None:
         service = _service()
@@ -389,11 +396,11 @@ class TestTrafficYouCanSeeAndHit:
     def test_a_halted_fleet_carries_no_velocity(self) -> None:
         world, traffic = self._fleet(count=2)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.1)
-        assert max(float(np.linalg.norm(world.linear_velocity[body]))
-                   for body in traffic.bodies) > 1.0
+        assert max(float(np.linalg.norm(world.linear_velocity[_row(traffic, car)]))
+                   for car in traffic.cars) > 1.0
         traffic.halt()
-        assert max(float(np.linalg.norm(world.linear_velocity[body]))
-                   for body in traffic.bodies) == 0.0
+        assert max(float(np.linalg.norm(world.linear_velocity[_row(traffic, car)]))
+                   for car in traffic.cars) == 0.0
 
     def test_a_retired_cars_body_is_out_of_the_world_at_once(self) -> None:
         world, traffic = self._fleet(count=3, reach=400.0)
@@ -608,17 +615,16 @@ class TestStandingOnTheRoad:
     """
 
     def _fleet(self, course=None):
-        service = _service()
-        return service.world, Traffic(course=course or _ring(), count=1, seed=2,
-                                      physics=service)
+        return Traffic(course=course or _ring(), count=1, seed=2,
+                       physics=_service())
 
     def test_a_car_rides_the_road_it_is_on(self) -> None:
-        _world, traffic = self._fleet()
+        traffic = self._fleet()
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         assert float(traffic._standing(traffic.cars[0])[1]) < 1.5  # noqa: SLF001 where a traffic car stands, before it is drawn
 
     def test_and_it_is_hit_about_its_own_middle(self) -> None:
-        _world, traffic = self._fleet()
+        traffic = self._fleet()
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         car = traffic.cars[0]
         assert float(traffic._centre(car)[1]) == pytest.approx(  # noqa: SLF001 where a traffic car is drawn

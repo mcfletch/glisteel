@@ -9,7 +9,6 @@ it.
 """
 import numpy as np
 import pytest
-from omi_physics.raycast import raycast
 from OpenGLContext.physics.road import RoadColliders
 from OpenGLContext.scenegraph.road import RoadProfile, bank_profile
 
@@ -99,13 +98,13 @@ class TestHowFastABankedCourseSaysItsCornersAre:
 
 
 def _swept(at, *arguments, **named):
-    """The world a road's colliders are swept into, with the focus at ``at``."""
+    """The physics service a road's colliders are swept into, with the focus at ``at``."""
     physics = standalone_physics()
     physics.add_collider_source(RoadColliders(*arguments, **named),
                                 focus=lambda: tuple(float(v) for v in at))
     physics.frame(0.0)
     physics.flush()
-    return physics.world
+    return physics
 
 
 class TestTheColliderUnderTheWheels:
@@ -127,14 +126,14 @@ class TestTheColliderUnderTheWheels:
 
     def _gaps(self, bank):
         """How far the collider is from where the course says the road is."""
-        course, world = self._corner(bank)
+        course, physics = self._corner(bank)
         found = []
         for index in range(10, 50):
             for across in (-3.0, 0.0, 3.0):
                 want = course.lane_point(index, across)
                 # Straight down onto it from above, which is where a wheel is.
-                hit = raycast(world, np.array([want[0], want[1] + 5.0, want[2]]),
-                              np.array([0.0, -1.0, 0.0]), 20.0)
+                hit = physics.raycast(np.array([want[0], want[1] + 5.0, want[2]]),
+                                      np.array([0.0, -1.0, 0.0]), 20.0)
                 if hit is not None:
                     found.append(abs(want[1] + 5.0 - hit.distance - want[1]))
         return np.asarray(found)
@@ -152,13 +151,13 @@ class TestTheColliderUnderTheWheels:
     def test_a_collider_swept_flat_under_a_banked_road_does_not_line_up(self) -> None:
         """What the lean is *for*: without it the two disagree by most of the
         road's own width times the lean."""
-        course, _world = self._corner(
+        course, _physics = self._corner(
             lambda line: np.full(len(line), 0.10))
         flat = _swept(course.centreline[30], course.centreline, course.road_profile(),
                       closed=False)
         want = course.lane_point(30, 3.0)
-        hit = raycast(flat, np.array([want[0], want[1] + 5.0, want[2]]),
-                      np.array([0.0, -1.0, 0.0]), 20.0)
+        hit = flat.raycast(np.array([want[0], want[1] + 5.0, want[2]]),
+                           np.array([0.0, -1.0, 0.0]), 20.0)
         assert hit is not None
         assert abs(want[1] + 5.0 - hit.distance - want[1]) > 0.2
 
@@ -191,11 +190,11 @@ class TestARoadThatIsWiderInPlaces:
         a collider at the road's nominal width is a wall down each edge of the
         extra tarmac."""
         line = _line()
-        world = _swept(line[20], line, closed=False, widening=np.full(len(line), 4.0))
+        physics = _swept(line[20], line, closed=False, widening=np.full(len(line), 4.0))
         # Out past the road's own carriageway edge, where the extra lane is.
         out = RoadProfile().carriageway_width / 2.0 + 1.5
-        hit = raycast(world, np.array([out, 5.0, -200.0]),
-                      np.array([0.0, -1.0, 0.0]), 20.0)
+        hit = physics.raycast(np.array([out, 5.0, -200.0]),
+                              np.array([0.0, -1.0, 0.0]), 20.0)
         assert hit is not None, "nothing under the lane the road gained"
         assert 5.0 - hit.distance == pytest.approx(0.0, abs=0.2)
 

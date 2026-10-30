@@ -85,7 +85,8 @@ class TestTheCar:
     def test_it_knows_when_it_is_on_its_roof(self, floor) -> None:
         car = Car(floor, position=(0, 1.0, 0))
         assert not car.upside_down()
-        floor.world.place_body(car.body, orientation=(0.0, 0.0, 1.0, 0.0))      # half turn about Z
+        car.chassis.set_transform(rotation=(0.0, 0.0, 1.0, math.pi))      # half turn about Z
+        floor.flush()
         assert car.upside_down()
 
     def test_the_scenegraph_follows_the_simulation(self, floor) -> None:

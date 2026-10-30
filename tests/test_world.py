@@ -12,6 +12,7 @@ from OpenGLContext.scenegraph.props import Prop, props_table
 from OpenGLContext.scenegraph.road import SIGHT_REACH
 from OpenGLContext.scenegraph.roadworks import BoreCut, TunnelProfile
 from OpenGLContext.scenegraph.terrain import HeightField
+from OpenGLContext.testing import physics as engine
 
 from glisteel import game
 from glisteel.car import Car
@@ -274,7 +275,8 @@ class TestTheStoneUnderfoot:
     def test_and_it_is_a_dome_rather_than_a_block(self, tmp_path) -> None:
         world = _race(_world_with_stones(tmp_path))
         world.stream((0.0, 2.0, 0.0), 1080.0)
-        shape = world.physics.world.shapes[world.physics.world.collider_shape[0]]
+        held = engine.inspect(world.physics)
+        shape = held.shapes[held.collider_shape[0]]
         assert shape.type == 'sphere'
 
     def test_streaming_away_takes_it_down(self, tmp_path) -> None:

@@ -13,6 +13,7 @@ import math
 import numpy as np
 import pytest
 from OpenGLContext.physics.body import Body
+from OpenGLContext.testing import physics as engine
 
 from glisteel import scenarios
 from glisteel.car import Car
@@ -132,7 +133,7 @@ class TestTheSurfacesAreBodiesOfTheService:
         physics = standalone_physics()
         world = self._streamed(physics)
         assert world.physics is physics
-        assert physics.world.live_body_count > 0
+        assert engine.inspect(physics).live_body_count > 0
 
     def test_releasing_a_world_takes_its_bodies_out(self) -> None:
         physics = standalone_physics()
@@ -141,7 +142,7 @@ class TestTheSurfacesAreBodiesOfTheService:
         world.release()
         physics.frame(PHYSICS_STEP)
         physics.flush()
-        assert physics.world.live_body_count == 0
+        assert engine.inspect(physics).live_body_count == 0
 
     def test_a_streamed_body_is_dropped_when_the_focus_leaves_it(self) -> None:
         world = self._streamed()

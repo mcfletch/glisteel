@@ -17,9 +17,14 @@ from glisteel.lighting import Headlights
 from glisteel.race import ROUGH, TARMAC, VERGE, Collisions, OffRoad
 from glisteel.records import Records
 from glisteel.scripted import Script
-from glisteel.session import Session
+from glisteel.session import PHYSICS_STEP, Session
 from glisteel.traffic import CRUISING, SLOW_FOR, SPEED_LIMIT, Traffic, TrafficCar
 from glisteel.world import Course
+
+
+def _steps(session) -> int:
+    """How many fixed steps the session's world has taken, from its clock."""
+    return round(session.world.physics.time / PHYSICS_STEP)
 
 
 def _course(points=80, radius=200.0, closed=True):
@@ -178,13 +183,13 @@ class TestStartingAFreshRace:
         session = Session(scenarios.straight().world())
         session.advance(0.007)               # less than one physics step
         session.restart()
-        before = session.world.physics.world.step_count
+        before = _steps(session)
         session.advance(0.007)               # with the leftover, a whole step
-        assert session.world.physics.world.step_count == before
+        assert _steps(session) == before
 
     def test_but_the_time_it_has_not_dropped_is_carried(self) -> None:
         session = Session(scenarios.straight().world())
         session.advance(0.007)
-        before = session.world.physics.world.step_count
+        before = _steps(session)
         session.advance(0.007)
-        assert session.world.physics.world.step_count == before + 1
+        assert _steps(session) == before + 1

@@ -14,8 +14,8 @@ from glisteel.session import PHYSICS_STEP, SETTLE_SECONDS, Session
 
 
 def _steps(world) -> int:
-    """How many steps the world has been taken through."""
-    return int(world.physics.world.step_count)
+    """How many steps the world has been taken through, from its clock."""
+    return round(world.physics.time / PHYSICS_STEP)
 
 
 @pytest.fixture

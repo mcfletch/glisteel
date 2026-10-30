@@ -396,6 +396,7 @@ what makes it a *game*.
 |---|---|
 | `world.py` | a baked world: its tiles, its physics, and the roads it carries |
 | `car.py` | the car — its body, its wheels, and how it is drawn (the *art* is generated: see below) |
+| `omi_vehicle.py` | the car's raycast vehicle on the world under the physics service, until the engine has vehicles |
 | `models.py` | which model is which, and the names the game drives one by |
 | `tools/cars.py` | the Blender script that **generates** the hero car, its wheels and all five traffic vehicles |
 | `reflections.py` | what the car reflects, and how that follows the road |
@@ -650,7 +651,10 @@ What decides the top speed is the air: a little under two hundred and eighty,
 clear of the two hundred the circuits are laid out for.
 
 The car is a rigid body on four spring-loaded rays — `omi_physics`'
-`RaycastVehicle`. There are no wheels in the simulation: each is a ray cast
+`RaycastVehicle`, driving the chassis's body in the world the physics service
+steps. `glisteel/omi_vehicle.py` holds it, and is the one module that imports
+`omi_physics` or reads the world under the service; it goes when the engine has
+vehicles of its own. There are no wheels in the simulation: each is a ray cast
 down, a spring pushing the body up off what it finds, and a patch of friction
 driving and steering at the contact. Everything about how *this* car feels is
 in `CarSpec`.
@@ -830,7 +834,7 @@ the one between the *pair*, so a car ahead doing 100 km/h that you touch at 105
 has been hit at five, not at a hundred and five. And the reading is taken inside
 the fixed physics step, on the step that made the contact: an `after-step` hook
 of the physics service reads `omi_physics`' `PhysicsWorld.impact_on` through
-`Car.struck`. Resolving
+`Car.struck`, which answers the `Body` struck. Resolving
 a contact cancels the velocity that measures how hard it was, so read a step
 later a square-on impact measures as nothing while a glancing one measures
 almost undiminished, and whether a crash registered would come down to where the

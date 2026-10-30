@@ -1,17 +1,16 @@
 """The car: a body to render, a body to simulate, and the tuning between them.
 
-The physics is ``omi_physics``' :class:`~omi_physics.vehicle.RaycastVehicle` --
-a rigid chassis on four spring-loaded rays. What is here is everything that
+The physics is a raycast vehicle (:class:`~glisteel.omi_vehicle.ServiceVehicle`)
+-- a rigid chassis on four spring-loaded rays. What is here is everything that
 makes it *this* car: the shape it is drawn as, the numbers that give it its
 handling, and the scenegraph nodes that follow the simulation each frame.
 
 The chassis is a dynamic body of the race's physics service, with a
 :class:`~OpenGLContext.physics.body.Body` handle (:attr:`Car.chassis`). The
 vehicle is not: the service has no vehicle yet, so the rays, the forces and the
-contact reads on the chassis go to the service's inline world
-(:attr:`~OpenGLContext.physics.service.Physics.world`) directly. That is the
-one place the game uses the world under the service, and the reason the race's
-physics steps inline.
+contact reads on the chassis go to the service's inline world directly, through
+:mod:`glisteel.omi_vehicle`. That module is the one place the game uses the
+world under the service, and the reason the race's physics steps inline.
 
 The car is drawn from the model :mod:`glisteel.models` names -- bodywork,
 interior and canopy as three named subtrees, and its wheels from their own
@@ -24,11 +23,12 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-from omi_physics.vehicle import RaycastVehicle, VehicleTuning, car_wheels
+from OpenGLContext.physics.body import Body
 from OpenGLContext.physics.proxy import Proxy
 from OpenGLContext.physics.service import Physics
 from OpenGLContext.scenegraph.appearance import Appearance
@@ -39,6 +39,7 @@ from OpenGLContext.scenegraph.switch import Switch
 from OpenGLContext.scenegraph.transform import Transform
 
 from glisteel import models
+from glisteel.omi_vehicle import ServiceVehicle, VehicleTuning, car_wheels
 
 log = logging.getLogger(__name__)
 
@@ -165,11 +166,7 @@ class Car:
             None, Proxy.box((BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH)),
             mass=self.spec.mass, linear_damping=0.0, angular_damping=0.4,
             translation=tuple(float(v) for v in position))
-        #: The world under the service, which the vehicle drives.
-        self.world = physics.world
-        #: The chassis's row in :attr:`world`'s arrays.
-        self.body = physics.slot_of(self.chassis)
-        self.vehicle = RaycastVehicle(self.world, self.body, self.spec.wheels(),
+        self.vehicle = ServiceVehicle(physics, self.chassis, self.spec.wheels(),
                                       self.spec.tuning)
         self.vehicle.place(position, heading)
         #: What poses the steering wheel, or None where the model carries no
@@ -218,21 +215,19 @@ class Car:
         velocity along the line between the two, and a scalar speed cannot say
         whether the other car is coming or going.
         """
-        found: np.ndarray = np.asarray(
-            self.world.linear_velocity[self.body], dtype='d')
-        return found
+        return self.vehicle.velocity()
 
-    def struck(self, among: Any = None, above: float = 0.0) -> tuple[int, float] | None:
+    def struck(self, among: Iterable[Body] | None = None,
+               above: float = 0.0) -> tuple[Body | None, float] | None:
         """What struck the chassis in the last step, and how fast the two closed.
 
-        ``among`` is the rows of the bodies to ask about, or None for any; the
-        answer is the row struck and the closing speed in metres a second, or
-        None for nothing closing faster than ``above``
-        (:meth:`omi_physics.world.PhysicsWorld.impact_on`).
+        ``among`` is the bodies to ask about, or None for any; the answer is
+        the body struck and the closing speed in metres a second, or None for
+        nothing closing faster than ``above``
+        (:meth:`~glisteel.omi_vehicle.ServiceVehicle.struck`). The body is
+        None for something in the world with no handle of the service.
         """
-        found: tuple[int, float] | None = self.world.impact_on(
-            self.body, above=above, among=among)
-        return found
+        return self.vehicle.struck(among, above=above)
 
     def remove(self) -> None:
         """Take the chassis out of the physics service."""
@@ -250,8 +245,7 @@ class Car:
     def follow(self, dt: float) -> None:
         """Move the scenegraph onto the simulation, and turn the wheels."""
         self.node.translation = tuple(float(v) for v in self.position)
-        self.node.rotation = _axis_angle(
-            self.world.orientation[self.body])
+        self.node.rotation = _axis_angle(self.vehicle.orientation())
         for index, (wheel, node) in enumerate(
                 zip(self.vehicle.wheels, self._wheel_nodes, strict=True)):
             local = np.asarray(wheel.spec.position, dtype='d')
