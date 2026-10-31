@@ -120,26 +120,13 @@ class CarVehicle:
 
     def orientation(self) -> np.ndarray:
         """The chassis's turn as an ``(x, y, z, w)`` quaternion."""
-        x, y, z, angle = (float(v) for v in self.chassis.rotation)
-        length = math.sqrt(x * x + y * y + z * z)
-        if length < 1e-12:
-            return np.array([0.0, 0.0, 0.0, 1.0])
-        half = math.sin(angle / 2.0) / length
-        return np.array([x * half, y * half, z * half, math.cos(angle / 2.0)])
-
-    def rotation(self) -> np.ndarray:
-        """The chassis's turn as a 3x3 matrix."""
-        x, y, z, w = (float(v) for v in self.orientation())
-        return np.array([
-            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+        return self.chassis.orientation
 
     def forward(self) -> np.ndarray:
-        return np.asarray(self.rotation() @ FORWARD, dtype='d')
+        return np.asarray(FORWARD @ self.chassis.matrix[:3, :3], dtype='d')
 
     def up(self) -> np.ndarray:
-        return np.asarray(self.rotation() @ UP, dtype='d')
+        return np.asarray(UP @ self.chassis.matrix[:3, :3], dtype='d')
 
     # -- the wheels ---------------------------------------------------------
     @property

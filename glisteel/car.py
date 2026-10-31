@@ -248,7 +248,7 @@ class Car:
     def follow(self, dt: float) -> None:
         """Move the scenegraph onto the simulation, and turn the wheels."""
         self.node.translation = tuple(float(v) for v in self.position)
-        self.node.rotation = _axis_angle(self.vehicle.orientation())
+        self.node.rotation = tuple(float(v) for v in self.vehicle.chassis.rotation)
         for index, (wheel, node) in enumerate(
                 zip(self.vehicle.wheels, self._wheel_nodes, strict=True)):
             local = np.asarray(wheel.spec.position, dtype='d')
@@ -514,13 +514,3 @@ def _mesh(points: np.ndarray, faces: list[tuple[int, int, int]]) -> PBRMesh:
     normals = np.repeat(face_normals / lengths, 3, axis=0).astype('f')
     return PBRMesh(positions=corners, normals=normals,
                    indices=np.arange(len(corners), dtype=np.uint32))
-
-
-def _axis_angle(quaternion: Any) -> tuple[float, float, float, float]:
-    """A VRML ``(x, y, z, radians)`` rotation from an xyzw quaternion."""
-    x, y, z, w = (float(v) for v in quaternion)
-    length = math.sqrt(x * x + y * y + z * z)
-    if length < 1e-9:
-        return (0.0, 1.0, 0.0, 0.0)
-    return (x / length, y / length, z / length,
-            2.0 * math.atan2(length, w))
