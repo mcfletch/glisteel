@@ -28,6 +28,7 @@ from glisteel.session import (
     Session,
 )
 from glisteel.traffic import TrafficCar
+from glisteel.world import physics_definition
 
 FRAME = 1.0 / 60.0
 
@@ -159,6 +160,15 @@ class TestThePhysicsServiceStepsTheWorld:
         assert service.definition.mode == 'inline'
         assert 1.0 / float(service.definition.tickHz) == PHYSICS_STEP
         assert float(service.definition.maxCatchUp) == MAXIMUM_CATCHUP
+
+    def test_the_service_is_omi_physics_whichever_engine_the_run_chooses(self) -> None:
+        """The car is omi_physics' raycast vehicle, which needs an omi_physics
+        world, and the car, the traffic and the road share the one world; so
+        the race's definition names omi_physics over OPENGLCONTEXT_PHYSICS_ENGINE."""
+        service = _session(traffic=3).world.physics
+        assert service.definition.engine == 'omi'
+        assert service.engine.name == 'omi_physics'
+        assert physics_definition().engine == 'omi'
 
     def test_the_arrays_the_car_reads_are_the_services_world(self) -> None:
         session = _session()

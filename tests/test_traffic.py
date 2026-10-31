@@ -45,11 +45,6 @@ def _service() -> Physics:
     return Physics(PhysicsDefinition(mode='inline', tickHz=120.0, maxCatchUp=0.1))
 
 
-def _row(traffic, car) -> int:
-    """The row of a traffic car's body in the engine's arrays."""
-    return engine.slot_of(traffic.physics, traffic.handle_of(car))
-
-
 def _course(length=2000.0, count=201, closed=False):
     z = np.linspace(0.0, length, count)
     return Course(name='road', centreline=np.stack(
@@ -315,57 +310,62 @@ class TestTrafficYouCanSeeAndHit:
         named.setdefault('course', _ring())
         named.setdefault('count', 4)
         named.setdefault('seed', 2)
-        traffic = Traffic(physics=service, **named)
-        return engine.inspect(service), traffic
+        return service, Traffic(physics=service, **named)
 
     def test_each_car_gets_a_node_to_draw(self) -> None:
-        _world, traffic = self._fleet()
+        _service, traffic = self._fleet()
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         assert len(traffic.node.children) == len(traffic.cars)
 
     def test_and_a_body_to_hit(self) -> None:
-        world, traffic = self._fleet()
+        service, traffic = self._fleet()
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
-        assert world.live_body_count == len(traffic.cars)
+        assert len(set(traffic.bodies)) == len(traffic.cars)
+        assert all(engine.holds(service, body) for body in traffic.bodies)
 
     def test_the_body_is_where_the_car_is(self) -> None:
-        world, traffic = self._fleet(count=1)
+        service, traffic = self._fleet(count=1)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         car = traffic.cars[0]
-        at = world.position[_row(traffic, car)]
+        at = engine.world_position(service, traffic.handle_of(car))
         assert float(np.linalg.norm(np.asarray(at)[[0, 2]]
                                     - car.position()[[0, 2]])) < 0.2
 
     def test_it_follows_the_car_as_it_drives(self) -> None:
-        world, traffic = self._fleet(count=1)
+        service, traffic = self._fleet(count=1)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
-        car = traffic.cars[0]
-        before = np.asarray(world.position[_row(traffic, car)]).copy()
+        body = traffic.handle_of(traffic.cars[0])
+        before = np.asarray(engine.world_position(service, body)).copy()
         traffic.update(np.array([300.0, 0.0, 0.0]), 1.0)
-        after = np.asarray(world.position[_row(traffic, car)])
+        after = np.asarray(engine.world_position(service, body))
         assert float(np.linalg.norm(after - before)) > 3.0
 
     def test_a_retired_car_takes_its_body_with_it(self) -> None:
-        world, traffic = self._fleet(count=3, reach=400.0)
+        service, traffic = self._fleet(count=3, reach=400.0)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
+        before = list(traffic.bodies)
         traffic.update(np.array([-300.0, 0.0, 0.0]), 1.0)
-        assert world.live_body_count == len(traffic.cars) == 3
+        retired = [body for body in before if body not in set(traffic.bodies)]
+        assert retired
+        assert not any(engine.holds(service, body) for body in retired)
+        assert len(traffic.cars) == 3
+        assert all(engine.holds(service, body) for body in traffic.bodies)
 
     def test_and_its_node(self) -> None:
-        _world, traffic = self._fleet(count=3, reach=400.0)
+        _service, traffic = self._fleet(count=3, reach=400.0)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         traffic.update(np.array([-300.0, 0.0, 0.0]), 1.0)
         assert len(traffic.node.children) == 3
 
     def test_a_car_does_not_fall_over(self) -> None:
         """Kinematic: it drives its own position, contacts do not move it."""
-        world, traffic = self._fleet(count=1)
+        service, traffic = self._fleet(count=1)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
-        body = _row(traffic, traffic.cars[0])
-        height = float(world.position[body][1])
+        body = traffic.handle_of(traffic.cars[0])
+        height = float(engine.world_position(service, body)[1])
         for _ in range(120):
-            world.step(1.0 / 120.0)
-        assert float(world.position[body][1]) == pytest.approx(height, abs=0.01)
+            service.frame(1.0 / 120.0)
+        assert float(engine.world_position(service, body)[1]) == pytest.approx(height, abs=0.01)
 
     def test_each_body_is_the_services_kinematic_body_of_the_cars_node(self) -> None:
         service = _service()
@@ -375,7 +375,7 @@ class TestTrafficYouCanSeeAndHit:
             body = traffic.handle_of(car)
             assert body.kind == 'kinematic'
             assert service.body_for(traffic.node_of(car)) is body
-            assert engine.inspect(service).bodies[_row(traffic, car)] == body.uid
+            assert engine.holds(service, body)
 
     def test_the_node_is_posed_by_the_service_not_by_the_traffic(self) -> None:
         service = _service()
@@ -394,21 +394,22 @@ class TestTrafficYouCanSeeAndHit:
             tuple(traffic._centre(car)), abs=1e-3)  # noqa: SLF001 where a traffic car is drawn
 
     def test_a_halted_fleet_carries_no_velocity(self) -> None:
-        world, traffic = self._fleet(count=2)
+        service, traffic = self._fleet(count=2)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.1)
-        assert max(float(np.linalg.norm(world.linear_velocity[_row(traffic, car)]))
-                   for car in traffic.cars) > 1.0
+        service.frame(1.0 / 120.0)
+        assert max(float(np.linalg.norm(body.velocity)) for body in traffic.bodies) > 1.0
         traffic.halt()
-        assert max(float(np.linalg.norm(world.linear_velocity[_row(traffic, car)]))
-                   for car in traffic.cars) == 0.0
+        service.frame(1.0 / 120.0)
+        assert max(float(np.linalg.norm(body.velocity)) for body in traffic.bodies) == 0.0
 
     def test_a_retired_cars_body_is_out_of_the_world_at_once(self) -> None:
-        world, traffic = self._fleet(count=3, reach=400.0)
+        service, traffic = self._fleet(count=3, reach=400.0)
         traffic.update(np.array([300.0, 0.0, 0.0]), 0.0)
         before = [traffic.handle_of(car) for car in traffic.cars]
         traffic.update(np.array([-300.0, 0.0, 0.0]), 1.0)
-        assert [body for body in before if not body.alive]
-        assert world.live_body_count == len(traffic.cars)
+        gone = [body for body in before if not body.alive]
+        assert gone
+        assert not any(engine.holds(service, body) for body in gone)
 
     def test_without_physics_it_still_draws(self) -> None:
         traffic = Traffic(course=_ring(), count=2, seed=2)

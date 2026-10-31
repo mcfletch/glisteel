@@ -932,10 +932,15 @@ def _baked_luminaires(extras: JSONObject) -> Any:
 
 
 def physics_definition() -> PhysicsDefinition:
-    """How the physics of a race steps: inline, at :data:`PHYSICS_RATE`, with no
-    scenery colliders.
+    """How the physics of a race steps: on omi_physics, inline, at
+    :data:`PHYSICS_RATE`, with no scenery colliders.
 
-    Inline, because the car is a raycast vehicle that reads and writes the
+    On omi_physics whatever ``OPENGLCONTEXT_PHYSICS_ENGINE`` says, because
+    the car is omi_physics' raycast vehicle (:mod:`glisteel.omi_vehicle`),
+    which needs an omi_physics world, and the car, the traffic and the road
+    are bodies of the one world. The engine's Jolt vehicles are phase P6 of
+    ``openglcontext/plans/NATIVE-PHYSICS.md``; the race moves to Jolt with
+    them. Inline, because the vehicle reads and writes the
     world's arrays between steps. No scenery colliders, because what a car
     meets is built from the road, the field and the props
     (:meth:`RaceWorld._assemble`) rather than from the tiles that are drawn.
@@ -943,7 +948,8 @@ def physics_definition() -> PhysicsDefinition:
     service makes a standalone one from it.
     """
     return PhysicsDefinition(enabled=True, mode='inline', tickHz=PHYSICS_RATE,
-                             maxCatchUp=MAXIMUM_CATCHUP, colliders='none')
+                             maxCatchUp=MAXIMUM_CATCHUP, colliders='none',
+                             engine='omi')
 
 
 def standalone_physics(gravity: float = 9.81) -> Physics:

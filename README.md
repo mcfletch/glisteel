@@ -692,6 +692,16 @@ reads of what struck the chassis (`Car.struck`), work on the service's inline
 service's vehicle when there is one (phase 6 of the engine's
 `plans/NATIVE-PHYSICS.md`).
 
+It is also why the race's physics is omi_physics on every run. OpenGLContext
+steps a world with omi_physics or with Jolt (`OPENGLCONTEXT_PHYSICS_ENGINE`), and
+the `RaycastVehicle` needs an omi_physics world; the car, the traffic and the
+road are bodies of one world, so `physics_definition` names `engine='omi'` for
+the whole service, and a run with `OPENGLCONTEXT_PHYSICS_ENGINE=jolt` still races
+on omi_physics. The suite passes with the variable at either setting. The traffic
+is kinematic bodies moved through `Body` calls only, so its tests build their own
+service on whichever engine the variable chooses. The race moves to Jolt with the
+engine's Jolt vehicles.
+
 ## How fast it runs
 
 Measured in this container on an RTX-class GPU, driving the autopilot, twenty

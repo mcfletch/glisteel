@@ -12,7 +12,9 @@ It reaches under through two private calls of the service,
 :mod:`OpenGLContext.testing.physics` wraps. That module is for tests, and its
 package imports ``coverage`` and ``multiprocessing``, which a game does not
 ship with. Both calls raise RuntimeError for a service stepping on its own
-thread, which is why the race's physics steps inline.
+thread, which is why the race's physics steps inline, and for a service on
+the Jolt engine, which is why :func:`glisteel.world.physics_definition` names
+omi_physics as the race's engine.
 
 When the engine has vehicles, :class:`ServiceVehicle` becomes one of its
 bodies and this module goes.
