@@ -11,6 +11,7 @@ from omi_audio import model
 from omi_audio.device import NullDevice
 from omi_audio.engine import AudioEngine
 
+from glisteel.car import Car
 from glisteel.sound import (
     MOTOR_HZ,
     SETTLE,
@@ -22,6 +23,7 @@ from glisteel.sound import (
     tyre_clip,
     wind_clip,
 )
+from glisteel.world import standalone_physics, static_ground
 
 FRAME = 1.0 / 60.0
 
@@ -126,46 +128,45 @@ class TestSpeedIsHeard:
 
 
 class TestALetGoTyreIsHeard:
-    """What ``Wheel.slip`` is actually worth, against numbers measured off the
-    car rather than picked.
+    """What the mean ``Wheel.slip`` of the four wheels is worth, against
+    numbers measured off the car on the engine's vehicle rather than picked.
 
-    Driving a circuit it averages 0.09 m/s and never passes 0.19; an autopilot
-    pushed 80% past its own grip limit reaches 0.38. A slide is a different
-    order: full lock at 30 m/s runs at 1.0 and peaks at 3.2, and a handbrake
-    turn averages 2.4 and peaks at 5.0. The band scrub comes in over sits
-    above the first and reaches full scale in the second, which is what these
-    pin.
+    A clean lap peaks at 0.14 m/s; an autopilot pushed 80% past its own grip
+    limit reaches 0.20. A tyre letting go is a different order: turning in at
+    full lock from 30 m/s peaks at 0.59, and full lock from 15 m/s at 0.84.
+    The band scrub comes in over sits above the first two and reaches full
+    scale at the last, which is what these pin.
     """
 
     def test_driving_it_properly_scrubs_at_nothing(self):
-        """A clean lap has no tyre squeal in it. 0.19 m/s is the worst an
+        """A clean lap has no tyre squeal in it. 0.14 m/s is the worst an
         autopilot produces getting round."""
-        clean = settled(CarSound(), **_driving(speed=30.0, slip=0.19))
+        clean = settled(CarSound(), **_driving(speed=30.0, slip=0.14))
         rolling = settled(CarSound(), **_driving(speed=30.0, slip=0.0))
         assert clean.tyres.gain == pytest.approx(rolling.tyres.gain, abs=1e-3)
 
     def test_and_pushing_past_the_limit_barely_does(self):
-        """0.38 m/s is an autopilot 80% over its own grip. It is understeer,
+        """0.20 m/s is an autopilot 80% over its own grip. It is understeer,
         not a slide, and it should not sound like one."""
-        pushing = settled(CarSound(), **_driving(speed=30.0, slip=0.38))
-        sliding = settled(CarSound(), **_driving(speed=30.0, slip=3.2))
+        pushing = settled(CarSound(), **_driving(speed=30.0, slip=0.20))
+        sliding = settled(CarSound(), **_driving(speed=30.0, slip=0.59))
         assert pushing.tyres.gain < sliding.tyres.gain * 0.4
 
     def test_but_a_slide_is_unmistakable(self):
-        """Full lock at 30 m/s peaks at 3.2 m/s of scrub."""
+        """Turning in at full lock from 30 m/s peaks at 0.59 m/s of scrub."""
         rolling = settled(CarSound(), **_driving(speed=30.0)).tyres.gain
-        sliding = settled(CarSound(), **_driving(speed=30.0, slip=3.2))
+        sliding = settled(CarSound(), **_driving(speed=30.0, slip=0.59))
         assert sliding.tyres.gain > rolling * 3.0
 
-    def test_and_a_handbrake_turn_is_as_loud_as_it_gets(self):
-        """5.0 m/s, the worst measured, is past full scale rather than short
-        of it: the loudest slide the car can produce is the loudest sound."""
-        worst = settled(CarSound(), **_driving(speed=30.0, slip=5.0))
+    def test_and_the_hardest_slide_is_as_loud_as_it_gets(self):
+        """0.84 m/s, full lock from 15 m/s and the worst measured, is past
+        full scale rather than short of it."""
+        worst = settled(CarSound(), **_driving(speed=30.0, slip=0.84))
         assert worst.tyres.gain > TYRE_SCRUB
 
     def test_more_of_it_is_louder_still(self):
-        little = settled(CarSound(), **_driving(speed=30.0, slip=1.0))
-        lots = settled(CarSound(), **_driving(speed=30.0, slip=3.0))
+        little = settled(CarSound(), **_driving(speed=30.0, slip=0.3))
+        lots = settled(CarSound(), **_driving(speed=30.0, slip=0.6))
         assert lots.tyres.gain > little.tyres.gain
 
     def test_a_car_in_the_air_makes_no_tyre_noise(self):
@@ -174,6 +175,53 @@ class TestALetGoTyreIsHeard:
                          **_driving(speed=40.0, slip=9.0, grounded=False))
         assert flying.tyres.gain == pytest.approx(0.0, abs=1e-3)
         assert flying.wind.gain > 0.05
+
+
+class TestADrivenCarIsHeard:
+    """The same voices fed from a car driven on the engine's vehicle, the
+    way :class:`Soundtrack` reads it each frame."""
+
+    STEP = 1.0 / 120.0
+
+    @pytest.fixture
+    def car(self):
+        world = standalone_physics()
+        static_ground(world, size=4000.0)
+        car = Car(world, position=(0.0, 1.0, 0.0))
+        for _ in range(120):
+            car.control()
+            world.frame(self.STEP)
+        while car.forward_speed() < 30.0:
+            car.control(throttle=1.0)
+            world.frame(self.STEP)
+        yield world, car
+        world.close()
+
+    def drive(self, world, car, track, seconds, steer):
+        gains = []
+        for step in range(int(seconds / self.STEP)):
+            car.control(throttle=0.3, steer=steer(step * self.STEP))
+            world.frame(self.STEP)
+            track.update(self.STEP, car)
+            gains.append(track.sound.tyres.gain)
+        return np.array(gains)
+
+    def test_driving_straight_is_rolling_and_no_more(self, car):
+        world, driven = car
+        track = Soundtrack()
+        gains = self.drive(world, driven, track, 2.0, lambda t: 0.0)
+        rolling = settled(CarSound(), **_driving(speed=driven.speed())).tyres.gain
+        assert gains[-1] == pytest.approx(rolling, rel=0.05)
+
+    def test_flicking_lock_to_lock_at_30_scrubs(self, car):
+        """Lock to lock every half second at 30 m/s: the tyres let go on each
+        change of direction (0.43 m/s mean slip at the 90th percentile)."""
+        world, driven = car
+        track = Soundtrack()
+        gains = self.drive(world, driven, track, 3.0,
+                           lambda t: 1.0 if int(t / 0.5) % 2 == 0 else -1.0)
+        rolling = settled(CarSound(), **_driving(speed=30.0)).tyres.gain
+        assert gains.max() > rolling * 2.5
 
 
 class TestNothingSteps:

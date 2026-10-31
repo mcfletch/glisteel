@@ -934,12 +934,13 @@ scripted to a lap or hung off an event, so the car sounds like whatever it is
 actually doing, including things nobody wrote a case for.
 
 Which also bounds what it can tell you. The tyres hold without slipping up to
-their friction, so slip stays near zero until a tyre breaks away: 0.15 m/s on
-average for full lock from 30 m/s on flat tarmac. The scrub comes in from
-0.25 m/s and is full at 3.5 (`glisteel.sound.TUNING`), so what you hear is the
-car **letting go**, not a warning that it is about to. Those two numbers were
-measured on the raycast vehicle the car drove on before, which slid at 3.2 m/s
-in the same turn; on the engine's vehicle that turn is under the scrub band.
+their friction, so slip stays near zero until a tyre breaks away. Averaged over
+the four wheels, a clean lap peaks at 0.14 m/s, and a held turn at full lock
+from 30 m/s settles at 0.15, since the lock at that speed is 3 degrees and the
+tyres hold it. Turning in at full lock from 30 m/s peaks at 0.59, and flicking
+lock to lock at 30 m/s runs at 0.43. The scrub comes in from 0.2 m/s and is
+full at 0.8 (`glisteel.sound.TUNING`), so what you hear is the car **letting
+go**, not a warning that it is about to.
 
 Every gain is rate-limited: full scale takes `SETTLE` seconds, because one wheel
 catching a kerb changes slip by metres a second between two frames and a gain

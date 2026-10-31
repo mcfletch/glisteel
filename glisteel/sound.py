@@ -27,17 +27,20 @@ __all__ = ['Voice', 'CarSound', 'Soundtrack', 'TUNING',
 
 #: This car's sound. Speeds are m/s, gains 0 to 1, pitches Hz.
 #:
-#: The scrub band is set from this car's own ``Wheel.slip``: ordinary driving
-#: stays under 0.2 m/s and a driver pushing past the grip limit under 0.4,
-#: while a slide runs from about 1 m/s to 5. So scrub is silent up to 0.25 and
-#: full at 3.5, and what is heard is a tyre letting go rather than a corner
-#: being approached fast; the number does not rise progressively towards the
-#: limit. The measurements are in ``plans/DRIVING-AND-PLACE.md``.
+#: The scrub band is set from this car's own slip, as :class:`Soundtrack`
+#: reads it: ``Wheel.slip`` averaged over the four wheels. A clean lap peaks
+#: at 0.14 m/s and an autopilot driving 80% past its own grip at 0.20. The
+#: tyres let go on a change of direction: turning in at full lock from 30 m/s
+#: peaks at 0.59, lock to lock at 30 m/s runs at 0.43 (90th percentile), and
+#: full lock from 15 m/s peaks at 0.84. A held turn at full lock from 30 m/s
+#: settles at 0.15, since the lock falls to 0.052 rad at that speed and the
+#: tyres hold. So scrub is silent up to 0.2 and full at 0.8, and what is heard
+#: is a tyre letting go. The measurements are in ``plans/DRIVING-AND-PLACE.md``.
 TUNING = VehicleSoundTuning(
     loop=2.0, motor_hz=400.0, motor_at=25.0, motor_partials=7,
     motor_idle=0.2, motor_load=0.16, motor_roll=0.05,
     tyre_roll=0.12, tyre_roll_at=30.0,
-    tyre_scrub=0.5, tyre_scrub_from=0.25, tyre_scrub_at=3.5,
+    tyre_scrub=0.5, tyre_scrub_from=0.2, tyre_scrub_at=0.8,
     wind=0.35, wind_at=60.0, settle=0.15, hit_at=25.0, hit_floor=1.0)
 
 MOTOR_HZ = TUNING.motor_hz

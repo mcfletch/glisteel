@@ -934,10 +934,10 @@ def _baked_luminaires(extras: JSONObject) -> Any:
 def physics_definition() -> PhysicsDefinition:
     """How the physics of a race steps: inline, at :data:`PHYSICS_RATE`, with no scenery colliders.
 
-    On the engine's default engine. Inline, so the frame runs the ticks it
-    owes in lockstep and the race's before-step and after-step handlers run
-    at every tick: the controls drive each tick and a blow is read in the
-    tick that made it, whatever the frame rate. No scenery colliders, because
+    Inline, so the frame runs the ticks it owes in lockstep and the race's
+    before-step and after-step handlers run at every tick: the controls drive
+    each tick and a blow is read in the tick that made it, whatever the frame
+    rate. No scenery colliders, because
     what a car meets is built from the road, the field and the props
     (:meth:`RaceWorld._assemble`) rather than from the tiles that are drawn.
     The game declares this as its context's physics; a world built with no

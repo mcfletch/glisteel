@@ -313,6 +313,26 @@ at 30 m/s runs at 1.0 and peaks at 3.2, and a handbrake turn averages 2.4 and
 peaks at 5.0. Scaled across the whole range, a slide reached a twentieth of
 full level and was never heard; the band is 0.25 to 3.5.
 
+Re-measured on the engine's Jolt vehicle (2026-10-31 review, M17), with the
+slip as the soundtrack reads it, the mean of the four wheels' `Wheel.slip`, at
+120 steps a second on flat tarmac:
+
+| Driving | mean | 90th percentile | peak (m/s) |
+|---|---|---|---|
+| autopilot, clean lap of a 160 x 110 m oval | 0.054 | 0.068 | 0.137 |
+| autopilot at 1.8 times its grip | 0.089 | 0.121 | 0.197 |
+| full lock from 30 m/s, 3 s | 0.155 | 0.150 | 0.585 |
+| lock to lock every 0.5 s at 30 m/s | 0.215 | 0.426 | 0.693 |
+| full lock from 15 m/s | 0.154 | 0.224 | 0.839 |
+
+The steer lock falls to 0.052 rad at 30 m/s, and a held full-lock turn there
+settles at a slip angle of 0.005 rad: the tyres hold. The slides are the
+changes of direction. The band is now 0.2 to 0.8, above the clean lap and the
+pushed autopilot and full at the worst slide. `test_sound.TestADrivenCarIsHeard`
+drives the car and reads the soundtrack. A handbrake turn (brake 1, full lock)
+from 25 m/s lifts the inside wheels within 0.3 s and rolls the car at 1.3 s,
+so it is not a slip measurement on this vehicle.
+
 **One engine change made it possible.** `AudioSource` resolved a clip from a
 `url` or from a glTF document's audio library and from nowhere else, so a clip
 an application *made* — including one from the engine's own synthesiser, whose
