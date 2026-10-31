@@ -28,7 +28,8 @@ STEP = 1.0 / 120.0
 class _Vehicle:
     """What is simulated under the car, as a way of driving reads one.
 
-    The real thing is ``omi_physics``' :class:`RaycastVehicle`; what a lane
+    The real thing is the engine's vehicle
+    (:class:`OpenGLContext.physics.vehicles.Vehicle`, on Jolt); what a lane
     change asks it is how tightly it may turn at the speed it is doing, which
     is the same bicycle-model answer at a steering lock that closes with speed.
     """
