@@ -47,8 +47,7 @@ def floor():
 def _drive(world, car, seconds, **controls):
     for _ in range(int(seconds / STEP)):
         car.control(**controls)
-        car.update(STEP)
-        world.step(STEP)
+        world.frame(STEP)
         car.follow(STEP)
 
 
@@ -79,8 +78,13 @@ class TestTheCar:
         _drive(floor, car, 2.0, throttle=1.0)
         car.place((100.0, 2.0, -50.0), heading=math.pi)
         assert np.allclose(car.position, (100.0, 2.0, -50.0))
-        assert car.speed() == pytest.approx(0.0)
-        assert np.allclose(car.forward(), (0, 0, 1), atol=1e-6)
+        # The world applies the place and the stopped velocities at its next
+        # tick, and the car reads the ticks the world has published: two ticks
+        # on, it has fallen a few millimetres from where it was put.
+        _drive(floor, car, 2 * STEP)
+        assert np.allclose(car.position, (100.0, 2.0, -50.0), atol=0.01)
+        assert car.speed() < 0.3
+        assert np.allclose(car.forward(), (0, 0, 1), atol=1e-3)
 
     def test_it_knows_when_it_is_on_its_roof(self, floor) -> None:
         car = Car(floor, position=(0, 1.0, 0))
@@ -111,11 +115,21 @@ class TestTheCar:
         assert min(turned) == pytest.approx(0.0)
 
     def test_the_wheels_roll_as_it_goes(self, floor) -> None:
+        """A step turns each wheel by the distance the car went over its radius.
+
+        Measured over one step: the angle is kept within one turn, so what it
+        reads after seconds of driving says nothing about how far it rolled.
+        """
         car = Car(floor, position=(0, 1.0, 0))
         _drive(floor, car, 1.5)
-        before = float(car._wheel_nodes[0].children[0].rotation[3])  # noqa: SLF001 the wheel nodes the car poses each frame
         _drive(floor, car, 2.0, throttle=1.0)
-        assert abs(float(car._wheel_nodes[0].children[0].rotation[3]) - before) > 1.0  # noqa: SLF001 the wheel nodes the car poses each frame
+        spin = car._wheel_nodes[0].children[0]  # noqa: SLF001 the wheel nodes the car poses each frame
+        before = float(spin.rotation[3])
+        _drive(floor, car, STEP, throttle=1.0)
+        turned = math.remainder(float(spin.rotation[3]) - before, 2.0 * math.pi)
+        expected = -car.forward_speed() * STEP / car.spec.wheel_radius
+        assert car.forward_speed() > 5.0
+        assert turned == pytest.approx(expected, rel=1e-3)
 
     def test_a_heavier_car_rides_at_the_same_height(self, floor) -> None:
         """Spring rates are in car-weights per metre, so a tuning survives a
@@ -123,27 +137,28 @@ class TestTheCar:
         light = Car(floor, CarSpec(mass=900.0), position=(-20.0, 2.0, 0))
         heavy = Car(floor, CarSpec(mass=2400.0), position=(20.0, 2.0, 0))
         for _ in range(int(3.0 / STEP)):
-            light.update(STEP)
-            heavy.update(STEP)
-            floor.step(STEP)
+            floor.frame(STEP)
         assert float(heavy.position[1]) == pytest.approx(
             float(light.position[1]), abs=0.01)
 
     def test_a_softer_spring_squats_lower(self, floor) -> None:
         stiff = Car(floor, CarSpec(), position=(-20.0, 2.0, 0))
-        soft = Car(floor, CarSpec(), position=(20.0, 2.0, 0))
-        # The same car with softer springs and nothing else changed: where the
-        # wheels hang decides where the body rides, so a set built from
-        # defaults rather than from this car's own would be a different car.
-        soft.vehicle.wheels = [
-            type(wheel)(spec=dataclasses.replace(wheel.spec,
-                                                 suspension_stiffness=8.0))
-            for wheel in soft.vehicle.wheels]
+        soft = Car(floor, _SoftSprings(), position=(20.0, 2.0, 0))
         for _ in range(int(3.0 / STEP)):
-            stiff.update(STEP)
-            soft.update(STEP)
-            floor.step(STEP)
+            floor.frame(STEP)
         assert float(soft.position[1]) < float(stiff.position[1])
+
+
+class _SoftSprings(CarSpec):
+    """The same car with softer springs and nothing else changed.
+
+    Its own wheels with one number changed: where the wheels hang decides
+    where the body rides, so a set built from defaults rather than from this
+    car's own would be a different car.
+    """
+
+    def wheels(self) -> list:
+        return [dataclasses.replace(wheel, suspension_stiffness=8.0) for wheel in super().wheels()]
 
 
 class TestHowItIsDrawn:

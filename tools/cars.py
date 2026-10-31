@@ -8,7 +8,7 @@ two scripts is a road whose cars stop matching.
 
 Everything is in metres, in Blender's Z-up space, **nose along +Y**. The
 exporter's Y-up conversion maps that to **-Z**, which is where
-``omi_physics.car_wheels`` puts a front axle, and it converts every node's own
+``OpenGLContext.physics.car_wheels`` puts a front axle, and it converts every node's own
 transform the same way -- so nothing here carries a correcting rotation and each
 named part's local space is the model's own. Blender's Back view (Ctrl-Numpad-1)
 looks the vehicle in the face.

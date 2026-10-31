@@ -19,9 +19,9 @@ Keys::
 The world streams itself in around the car, and the surfaces the car meets --
 the road, the ground and what stands on it -- are bodies of the window's
 physics service (``context.physics``), built from the road and the field rather
-than from the tiles that are drawn. The car is a rigid body on four
-spring-loaded rays (:class:`~omi_physics.vehicle.RaycastVehicle`); everything
-about how it feels is in :class:`~glisteel.car.CarSpec`.
+than from the tiles that are drawn. The car is a vehicle of that service, a
+rigid chassis on four sprung wheels (:class:`~glisteel.vehicle.CarVehicle`);
+everything about how it feels is in :class:`~glisteel.car.CarSpec`.
 
 The run is not in here. The loop -- fixed-step physics, the camera, the lap
 timing and the rules about leaving the road -- is

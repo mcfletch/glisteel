@@ -8,13 +8,13 @@ drives on.
     glisteel /tmp/world/tileset.json     # drive it
 
 The game is deliberately thin. Streaming, rendering, roads and physics all
-belong to the engine underneath -- ``OpenGLContext`` and ``omi_physics`` -- and
+belong to the engine underneath, ``OpenGLContext``, and
 what is here is what makes it a *game*: the car's shape and handling, where the
 camera watches from, the lap timing, and the HUD.
 
 ``world``    a baked world: its tiles, its physics, and the roads it carries
 ``car``      the car -- its body, its wheels, and how it is drawn
-``omi_vehicle`` the car's raycast vehicle, on the world under the physics service
+``vehicle``  the car's vehicle in the physics service, read the way the race reads a car
 ``camera``   where the player watches from
 ``race``     lap timing that a shortcut does not fool
 ``hud``      the four numbers a driver acts on

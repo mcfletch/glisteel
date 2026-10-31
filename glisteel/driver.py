@@ -167,7 +167,7 @@ EDGE_BAND = 0.6
 
 #: What to assume about a car that will not say: an ordinary saloon's wheelbase
 #: in metres, and a front-wheel angle at full lock in radians. Only reached for
-#: something that is not a raycast vehicle, which is a test double.
+#: something that is not a car's vehicle, which is a test double.
 WHEELBASE = 2.6
 STEER_LOCK = 0.55
 
@@ -783,7 +783,7 @@ class Autopilot:
         The steering is worked out as an **angle for the front wheels** and only
         then turned into a control input, because the two are not the same
         thing: how much of the wheels' travel one unit of input buys falls away
-        as the car speeds up (:meth:`omi_physics.vehicle.VehicleTuning.steer_lock`).
+        as the car speeds up (:meth:`OpenGLContext.physics.vehicles.CarTuning.steer_lock`).
         A driver that asked for a fraction of the travel instead would take a
         given bend differently at every speed, and would have to be re-tuned for
         every car it was put in.

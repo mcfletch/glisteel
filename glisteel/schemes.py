@@ -330,7 +330,7 @@ class Lanes(Line):
         :data:`LANE_CHANGE_G`, and never harder than the front wheels could ask
         for at the speed it is doing: what a car may demand of its tyres
         sideways is ``v**2 / r`` at the tightest radius its lock allows there
-        (:meth:`omi_physics.vehicle.RaycastVehicle.turning_radius`), and at
+        (:meth:`glisteel.vehicle.CarVehicle.turning_radius`), and at
         walking pace that is a good deal less than the same lock buys at eighty.
         Taking :data:`LANE_CHANGE_SHARE` of it leaves the rest for holding the
         new lane and for whatever the road is doing while the car crosses it.

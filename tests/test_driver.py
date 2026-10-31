@@ -167,8 +167,7 @@ class TestItActuallyGetsRound:
         timing = RaceTiming(course)
         for _ in range(int(90.0 / STEP)):
             car.control(*pilot.update(car))
-            car.update(STEP)
-            world.step(STEP)
+            world.frame(STEP)
             timing.update(car.position, STEP)
             if timing.laps:
                 break
@@ -186,8 +185,7 @@ class TestItActuallyGetsRound:
         worst = 0.0
         for _ in range(int(40.0 / STEP)):
             car.control(*pilot.update(car))
-            car.update(STEP)
-            world.step(STEP)
+            world.frame(STEP)
             worst = max(worst, course.nearest(car.position)[1])
         assert worst < course.total_width, (
             "wandered %.1f m from the centreline" % worst)
@@ -255,8 +253,7 @@ class TestItGetsOverTheHills:
         worst = 0.0
         for _ in range(int(seconds / STEP)):
             car.control(*pilot.update(car))
-            car.update(STEP)
-            world.step(STEP)
+            world.frame(STEP)
             timing.update(car.position, STEP)
             worst = max(worst, float(course.nearest(car.position)[1]))
             if timing.laps:
@@ -289,8 +286,7 @@ class TestHoldingTheLine:
         worst = 0.0
         for step in range(int(seconds / STEP)):
             car.control(*pilot.update(car))
-            car.update(STEP)
-            world.step(STEP)
+            world.frame(STEP)
             if step * STEP > 3.0:                # once it is up to speed
                 worst = max(worst, course.nearest(car.position)[1])
         return worst
@@ -321,8 +317,7 @@ class TestHoldingTheLine:
         pilot = Autopilot(course)
         for _ in range(int(12.0 / STEP)):
             car.control(*pilot.update(car))
-            car.update(STEP)
-            world.step(STEP)
+            world.frame(STEP)
         assert not car.upside_down(), 'it came back on its roof'
         assert course.nearest(car.position)[1] < 2.0
 
@@ -490,8 +485,7 @@ class TestHowFarBackItSits:
             gap = gap + (lead_speed - car.speed()) * STEP
             pilot.following(gap, lead_speed)
             car.control(*pilot.update(car))
-            car.update(STEP)
-            world.step(STEP)
+            world.frame(STEP)
         return gap, car.speed()
 
     def test_at_speed_it_sits_a_couple_of_seconds_back(self) -> None:

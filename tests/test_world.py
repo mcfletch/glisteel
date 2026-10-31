@@ -275,9 +275,9 @@ class TestTheStoneUnderfoot:
     def test_and_it_is_a_dome_rather_than_a_block(self, tmp_path) -> None:
         world = _race(_world_with_stones(tmp_path))
         world.stream((0.0, 2.0, 0.0), 1080.0)
-        held = engine.inspect(world.physics)
-        shape = held.shapes[held.collider_shape[0]]
-        assert shape.type == 'sphere'
+        handle = next(one for one in world.sources if one.source is world.stones)
+        bodies = list(handle.bodies.values())
+        assert bodies and all(engine.shape_kind(world.physics, body) == 'sphere' for body in bodies)
 
     def test_streaming_away_takes_it_down(self, tmp_path) -> None:
         world = _race(_world_with_stones(tmp_path))

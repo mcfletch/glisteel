@@ -18,7 +18,6 @@ PyVRML97>=2.4.0a3
 PyVRML97-accelerate>=2.4.0a3
 TTFQuery>=2.1.1
 omi_audio>=0.4.0a3
-omi_physics>=0.4.0
 OpenGLContext>=3.0.0a5
 OpenGLContext-editor>=1.0.0a1
 # The world baker, which travels in the bundle beside the game. It arrives

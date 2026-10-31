@@ -23,11 +23,10 @@ classifiers = [
     "Topic :: Multimedia :: Graphics :: 3D Rendering",
 ]
 
-# The engine renders and streams the world; omi_physics holds the car up. The
-# tools that *make* a world are not a dependency of driving one.
+# The engine renders and streams the world and simulates the car. The tools
+# that *make* a world are not a dependency of driving one.
 dependencies = [
     "OpenGLContext[glfw,video,audio]>=3.0.0a7",
-    "omi_physics>=0.3.0",
     "numpy>=2.0",
 ]
 

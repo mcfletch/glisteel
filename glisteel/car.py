@@ -1,16 +1,15 @@
 """The car: a body to render, a body to simulate, and the tuning between them.
 
-The physics is a raycast vehicle (:class:`~glisteel.omi_vehicle.ServiceVehicle`)
--- a rigid chassis on four spring-loaded rays. What is here is everything that
-makes it *this* car: the shape it is drawn as, the numbers that give it its
-handling, and the scenegraph nodes that follow the simulation each frame.
+The physics is a vehicle of the race's physics service
+(:class:`~glisteel.vehicle.CarVehicle`): a rigid chassis on four sprung wheels,
+cast against the world and driven by the engine every tick. What is here is
+everything that makes it *this* car: the shape it is drawn as, the numbers that
+give it its handling, and the scenegraph nodes that follow the simulation each
+frame.
 
-The chassis is a dynamic body of the race's physics service, with a
-:class:`~OpenGLContext.physics.body.Body` handle (:attr:`Car.chassis`). The
-vehicle is not: the service has no vehicle yet, so the rays, the forces and the
-contact reads on the chassis go to the service's inline world directly, through
-:mod:`glisteel.omi_vehicle`. That module is the one place the game uses the
-world under the service, and the reason the race's physics steps inline.
+The chassis is a dynamic body of the service, with a
+:class:`~OpenGLContext.physics.body.Body` handle (:attr:`Car.chassis`), and the
+vehicle is the engine's :class:`~OpenGLContext.physics.vehicles.Vehicle` on it.
 
 The car is drawn from the model :mod:`glisteel.models` names -- bodywork,
 interior and canopy as three named subtrees, and its wheels from their own
@@ -39,7 +38,7 @@ from OpenGLContext.scenegraph.switch import Switch
 from OpenGLContext.scenegraph.transform import Transform
 
 from glisteel import models
-from glisteel.omi_vehicle import ServiceVehicle, VehicleTuning, car_wheels
+from glisteel.vehicle import CarTuning, CarVehicle, car_wheels
 
 log = logging.getLogger(__name__)
 
@@ -94,17 +93,18 @@ class CarSpec:
     #: The wheels have to stay *below* the mass they carry, and they are
     #: mounted ``ride_height`` under the middle of the shell, so anything past
     #: about 0.17 lifts them over it and the car pivots on its springs on
-    #: landing rather than settling. Going lower than that wants a real centre
-    #: of mass in ``omi_physics``, which carries the field and does not use it.
+    #: landing rather than settling. Going lower than that wants the chassis's
+    #: centre of mass set apart from its collider, which the service's bodies
+    #: do not take.
     mass_drop: float = 0.15
     paint: tuple[float, float, float] = (0.62, 0.09, 0.07)
-    tuning: VehicleTuning = field(default_factory=lambda: VehicleTuning(
+    tuning: CarTuning = field(default_factory=lambda: CarTuning(
         engine_force=20000.0, brake_force=16000.0, maximum_steer=0.52,
         steer_speed=3.2, rolling_resistance=0.02, downforce=6.0,
         # Full lock is half a radian, which is a car park; at speed the same
         # input has to be a gentler turn or every touch of a key is a spin. The
         # lock falls with the square of the speed against this
-        # (:meth:`~omi_physics.vehicle.VehicleTuning.steer_lock`), and this
+        # (:meth:`~OpenGLContext.physics.vehicles.CarTuning.steer_lock`), and this
         # number is chosen so that full lock at the top end asks for about two
         # g -- hard cornering, and inside what the tyres and the wings have.
         steer_falloff_speed=10.0,
@@ -126,6 +126,13 @@ class CarSpec:
         # nerve before the car runs out of top end.
         drag=0.9))
 
+    #: The tyres' sideways grip against their slip angle in degrees, as a
+    #: share of the wheels' ``grip``: nine tenths at every angle. The limit of
+    #: a corner has to be the tyres and not the car tipping. At full grip, full
+    #: lock from 17.5 to 22.5 m/s put the car on its roof; at nine tenths it
+    #: rolls no more than a degree from 12.5 to 60 m/s, and slides.
+    lateral_friction: tuple[tuple[float, float], ...] = ((0.0, 0.9), (90.0, 0.9))
+
     def wheels(self) -> list[Any]:
         """The four wheels, rear-driven, front-steered."""
         return car_wheels(wheelbase=self.wheelbase, track=self.track,
@@ -140,10 +147,8 @@ class Car:
     """A car in a world: its physics, its scenegraph, and its controls.
 
     Add it to a :class:`~glisteel.world.RaceWorld`'s physics service, mount
-    :attr:`node` in the scene, drive it with :meth:`control`, and call
-    :meth:`update` once per physics step and :meth:`follow` once per frame.
-    The service steps inline: the vehicle reads and writes its world between
-    steps.
+    :attr:`node` in the scene, drive it with :meth:`control` from a
+    ``'before-step'`` handler, and call :meth:`follow` once per frame.
     Simulation and presentation are separate on purpose: physics runs at a fixed
     step and drawing runs at whatever the display manages.
     """
@@ -166,8 +171,9 @@ class Car:
             None, Proxy.box((BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH)),
             mass=self.spec.mass, linear_damping=0.0, angular_damping=0.4,
             translation=tuple(float(v) for v in position))
-        self.vehicle = ServiceVehicle(physics, self.chassis, self.spec.wheels(),
-                                      self.spec.tuning)
+        self.vehicle = CarVehicle(physics, self.chassis, self.spec.wheels(), self.spec.tuning,
+                                  gravity=float(np.linalg.norm(physics.gravity)) or 9.81,
+                                  lateral_friction=self.spec.lateral_friction)
         self.vehicle.place(position, heading)
         #: What poses the steering wheel, or None where the model carries no
         #: ``steer`` clip -- the primitive car, or a model exported without it.
@@ -181,11 +187,8 @@ class Car:
 
     def control(self, throttle: float = 0.0, brake: float = 0.0,
                 steer: float = 0.0) -> None:
+        """The driver's inputs, held until the next call; given in a before-step handler they drive that step."""
         self.vehicle.control(throttle=throttle, brake=brake, steer=steer)
-
-    def update(self, dt: float) -> None:
-        """One physics step's worth of vehicle forces."""
-        self.vehicle.update(dt)
 
     def place(self, position: Any, heading: float = 0.0) -> None:
         self.vehicle.place(position, heading)
@@ -224,14 +227,14 @@ class Car:
         ``among`` is the bodies to ask about, or None for any; the answer is
         the body struck and the closing speed in metres a second, or None for
         nothing closing faster than ``above``
-        (:meth:`~glisteel.omi_vehicle.ServiceVehicle.struck`). The body is
+        (:meth:`~glisteel.vehicle.CarVehicle.struck`). The body is
         None for something in the world with no handle of the service.
         """
         return self.vehicle.struck(among, above=above)
 
     def remove(self) -> None:
-        """Take the chassis out of the physics service."""
-        self.chassis.remove()
+        """Take the vehicle and its chassis out of the physics service."""
+        self.vehicle.remove()
 
     def forward(self) -> np.ndarray:
         return self.vehicle.forward()
@@ -391,7 +394,7 @@ def car_nodes(paint: tuple[float, float, float] = (0.62, 0.09, 0.07),
     What a car standing in the world is made of, without the physics that makes
     one the player's. Traffic is drawn with this: its wheels do not turn and its
     suspension does not move, which nobody driving past at speed reads, and it
-    costs a transform apiece instead of a raycast vehicle.
+    costs a transform apiece instead of a vehicle.
     """
     body = _finish(paint, metallic=0.55, roughness=0.32)
     glass = _finish(_GLASS_COLOUR, metallic=0.1, roughness=0.08)

@@ -709,7 +709,6 @@ class Session:
         # being driven.
         self.run.update(dt, laps=len(self.timing.laps), ended=self.ended)
         self.car.control(*self.run.allow(*wanted))
-        self.car.update(dt)
 
     def _rule_on_the_step(self, step: Step) -> None:
         """The race's half of a step once the world has moved.
@@ -725,10 +724,9 @@ class Session:
         self._watch_for_a_bump()
         self._sample_the_drive(step.dt, self._wanted)
 
-    def _hold_the_car_on_its_brake(self, step: Step) -> None:
+    def _hold_the_car_on_its_brake(self, step: Step) -> None:  # noqa: ARG002 a before-step hook takes the step
         """Settling: the car dropped onto the grid is held on the brake, with no driver."""
         self.car.control(brake=1.0)
-        self.car.update(step.dt)
 
     def _nothing_after(self, step: Step) -> None:
         """Settling asks nothing of the race after a step."""

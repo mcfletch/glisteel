@@ -227,10 +227,17 @@ class TestBeingMired:
         assert gained < 0.05, trace.report()
 
     def test_and_how_long_that_takes_is_the_grip_it_has_left(self) -> None:
-        """Off the road, so it is a long slide rather than a stop."""
+        """Off the road, so it is a long slide rather than a stop.
+
+        Two seconds at the least: the car is on the brake on rough ground at
+        37.5 m/s, where the tyres brake with 0.57 of the load (grip 1.9 times
+        the ground's 0.3) and the ground takes 0.57 more as rolling
+        resistance, both of a load the downforce raises by 73% at that speed.
+        That is 2.1 g falling to 1.1 g at rest: 2.7 s.
+        """
         trace, after = self._after_it_ended()
         stopped = int(np.argmax(after < 0.5)) * PHYSICS_STEP
-        assert 3.0 < stopped < 12.0, trace.report()
+        assert 2.0 < stopped < 12.0, trace.report()
 
 
 class TestWhatTheCarHasToPassWith:
@@ -304,8 +311,7 @@ class TestItSlidesRatherThanRolls:
         world, car = self._flat()
         for _ in range(int(3.0 / PHYSICS_STEP)):
             car.control(0.0, 0.0, 0.0)
-            car.update(PHYSICS_STEP)
-            world.step(PHYSICS_STEP)
+            world.frame(PHYSICS_STEP)
         return float(car.position[1])
 
     def test_the_mass_sits_low_enough_to_corner_on(self) -> None:
@@ -331,12 +337,10 @@ class TestItSlidesRatherThanRolls:
             world, car = self._flat()
             while car.speed() < speed:
                 car.control(1.0, 0.0, 0.0)
-                car.update(PHYSICS_STEP)
-                world.step(PHYSICS_STEP)
+                world.frame(PHYSICS_STEP)
             for _ in range(int(4.0 / PHYSICS_STEP)):
                 car.control(0.0, 0.0, 1.0)
-                car.update(PHYSICS_STEP)
-                world.step(PHYSICS_STEP)
+                world.frame(PHYSICS_STEP)
                 if car.upside_down():
                     rolled.append(speed)
                     break

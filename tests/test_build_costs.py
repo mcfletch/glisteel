@@ -125,13 +125,11 @@ class TestTheWheelsDoNotWindUpForEver:
         static_ground(world)
         car = Car(world, position=(0.0, 1.0, 0.0))
         for _ in range(240):                     # let it stand on its wheels
-            car.update(1.0 / 120.0)
-            world.step(1.0 / 120.0)
+            world.frame(1.0 / 120.0)
         before = list(car._wheel_spin)  # noqa: SLF001 the spin angle the car keeps for each drawn wheel
         car.control(throttle=1.0)
         for _ in range(120):                     # a second of it, from rest
-            car.update(1.0 / 120.0)
-            world.step(1.0 / 120.0)
+            world.frame(1.0 / 120.0)
         car.follow(1.0 / 60.0)
         assert car._wheel_spin != before  # noqa: SLF001 the spin angle the car keeps for each drawn wheel
         assert car.vehicle.forward_speed() > 1.0, 'the car did not move'

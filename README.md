@@ -389,14 +389,14 @@ application](https://github.com/mcfletch/openglcontext/blob/main/docs/packaging.
 ## What is where
 
 The game is deliberately thin. Streaming, rendering, roads and physics belong to
-the engine underneath — `OpenGLContext` and `omi_physics` — and what is here is
+the engine underneath, `OpenGLContext`, and what is here is
 what makes it a *game*.
 
 | Module | Holds |
 |---|---|
 | `world.py` | a baked world: its tiles, its physics, and the roads it carries |
 | `car.py` | the car — its body, its wheels, and how it is drawn (the *art* is generated: see below) |
-| `omi_vehicle.py` | the car's raycast vehicle on the world under the physics service, until the engine has vehicles |
+| `vehicle.py` | the car's vehicle in the physics service, read the way the race reads a car |
 | `models.py` | which model is which, and the names the game drives one by |
 | `tools/cars.py` | the Blender script that **generates** the hero car, its wheels and all five traffic vehicles |
 | `reflections.py` | what the car reflects, and how that follows the road |
@@ -650,14 +650,16 @@ since getting by somebody is a speed difference built in the road you can see.
 What decides the top speed is the air: a little under two hundred and eighty,
 clear of the two hundred the circuits are laid out for.
 
-The car is a rigid body on four spring-loaded rays — `omi_physics`'
-`RaycastVehicle`, driving the chassis's body in the world the physics service
-steps. `glisteel/omi_vehicle.py` holds it, and is the one module that imports
-`omi_physics` or reads the world under the service; it goes when the engine has
-vehicles of its own. There are no wheels in the simulation: each is a ray cast
-down, a spring pushing the body up off what it finds, and a patch of friction
-driving and steering at the contact. Everything about how *this* car feels is
-in `CarSpec`.
+The car is a vehicle of the physics service (`Physics.add_vehicle`): a
+dynamic chassis on four wheels, each a ray cast down from its mount, a spring
+pushing the body up off what it finds, and a tyre driving, braking and steering
+at the contact, solved by the engine on its world thread every tick.
+`glisteel/vehicle.py` holds it (`CarVehicle`). The car's tuning is stated in
+newtons and car weights per metre (`CarTuning`, `car_wheels`) and mapped onto
+the engine's settings by `VehicleSettings.from_tuning`; `CarSpec` adds one
+setting of its own, the tyres' sideways grip at nine tenths of the wheels'
+`grip`, which keeps full lock from 17.5 to 22.5 m/s a slide rather than a roll.
+Everything about how *this* car feels is in `CarSpec`.
 
 Physics runs at a fixed 120 Hz and the controls are sampled inside that
 loop, not once a frame. A steering loop that only runs when a frame is drawn is
@@ -675,7 +677,7 @@ advance it with `Session.advance`: the service's frame, whole steps with the
 rest carried to the next frame, then `finish_frame`. The run's rules are the
 service's step handlers: the driver, the race clock and the car's forces run in
 `before-step`, and the crash and bump reads run in `after-step`, on the step that
-made the contact.
+made the contact. Inputs the car is given in `before-step` drive that tick.
 
 What the car meets is bodies of the service, each with a `Body` handle, so a ray
 answers with the body it hit and a recorded session journals their collisions.
@@ -685,22 +687,9 @@ out around the point `RaceWorld.stream` was last given. Each traffic car is a
 kinematic body of the service. The car's chassis is a dynamic body of the service
 too (`Car.chassis`).
 
-The car's vehicle is the one use of the world under the service. The service has
-no vehicle yet, so the `RaycastVehicle`'s rays and forces, and the `impact_on`
-reads of what struck the chassis (`Car.struck`), work on the service's inline
-`world` directly. That is why the race's physics steps inline; it moves onto the
-service's vehicle when there is one (phase 6 of the engine's
-`plans/NATIVE-PHYSICS.md`).
-
-It is also why the race's physics is omi_physics on every run. OpenGLContext
-steps a world with omi_physics or with Jolt (`OPENGLCONTEXT_PHYSICS_ENGINE`), and
-the `RaycastVehicle` needs an omi_physics world; the car, the traffic and the
-road are bodies of one world, so `physics_definition` names `engine='omi'` for
-the whole service, and a run with `OPENGLCONTEXT_PHYSICS_ENGINE=jolt` still races
-on omi_physics. The suite passes with the variable at either setting. The traffic
-is kinematic bodies moved through `Body` calls only, so its tests build their own
-service on whichever engine the variable chooses. The race moves to Jolt with the
-engine's Jolt vehicles.
+The race names no engine: it runs on the engine's default, Jolt. The car, the
+traffic and the road are bodies of the one world, and the race uses nothing but
+the service's handles.
 
 ## How fast it runs
 
@@ -843,8 +832,8 @@ Two things follow from asking the physics rather than the geometry. The speed is
 the one between the *pair*, so a car ahead doing 100 km/h that you touch at 105
 has been hit at five, not at a hundred and five. And the reading is taken inside
 the fixed physics step, on the step that made the contact: an `after-step` hook
-of the physics service reads `omi_physics`' `PhysicsWorld.impact_on` through
-`Car.struck`, which answers the `Body` struck. Resolving
+of the physics service reads the vehicle's heaviest blow of that step
+(`Vehicle.impact`) through `Car.struck`, which answers the `Body` struck. Resolving
 a contact cancels the velocity that measures how hard it was, so read a step
 later a square-on impact measures as nothing while a glancing one measures
 almost undiminished, and whether a crash registered would come down to where the
@@ -938,18 +927,19 @@ birdsong, water — is recorded, and that is a content pack.
 | Wind | speed squared, which is most of what makes speed feel like speed |
 | Impacts | every contact with a car, and each blow against a parapet, portal or tree hard enough to write down, at the closing speed the physics measures. A scrape is quieter than a crash, and a nudge at walking pace is nothing |
 
-It reads the car rather than being told about it. `omi_physics` computes
-`Wheel.slip` — the sideways speed at the contact patch — for its own reasons,
-and documents it as the number a game makes tyre noise from. Nothing here is
+It reads the car rather than being told about it. The engine reports each
+wheel's `slip` — the sideways speed at the contact patch — for its own reasons,
+and it is the number a game makes tyre noise from. Nothing here is
 scripted to a lap or hung off an event, so the car sounds like whatever it is
 actually doing, including things nobody wrote a case for.
 
-Which also bounds what it can tell you. Slip stays very small until a tyre
-actually breaks away — 0.09 m/s on average getting round a circuit, and still
-only 0.38 for an autopilot pushed 80% past its own grip — and then jumps an
-order of magnitude, to 3.2 for full lock at 30 m/s and 5.0 for a handbrake turn.
-So the scrub comes in over *that* band, and what you hear is the car **letting
-go**, not a warning that it is about to.
+Which also bounds what it can tell you. The tyres hold without slipping up to
+their friction, so slip stays near zero until a tyre breaks away: 0.15 m/s on
+average for full lock from 30 m/s on flat tarmac. The scrub comes in from
+0.25 m/s and is full at 3.5 (`glisteel.sound.TUNING`), so what you hear is the
+car **letting go**, not a warning that it is about to. Those two numbers were
+measured on the raycast vehicle the car drove on before, which slid at 3.2 m/s
+in the same turn; on the engine's vehicle that turn is under the scrub band.
 
 Every gain is rate-limited: full scale takes `SETTLE` seconds, because one wheel
 catching a kerb changes slip by metres a second between two frames and a gain

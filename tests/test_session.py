@@ -7,13 +7,15 @@ that is about a window, and :class:`~glisteel.session.Session` is where it
 lives, so all of it can be driven a step at a time and read back.
 """
 
+import weakref
+
 import numpy as np
 import pytest
 from OpenGLContext.physics.body import Body
 from OpenGLContext.physics.callbacks import physics_callback
 from OpenGLContext.physics.proxy import Proxy
 from OpenGLContext.physics.service import Physics
-from OpenGLContext.testing import physics as engine
+from OpenGLContext.physics.settings import PhysicsDefinition
 
 from glisteel import scenarios
 from glisteel.driver import ALONGSIDE, Autopilot
@@ -161,18 +163,18 @@ class TestThePhysicsServiceStepsTheWorld:
         assert 1.0 / float(service.definition.tickHz) == PHYSICS_STEP
         assert float(service.definition.maxCatchUp) == MAXIMUM_CATCHUP
 
-    def test_the_service_is_omi_physics_whichever_engine_the_run_chooses(self) -> None:
-        """The car is omi_physics' raycast vehicle, which needs an omi_physics
-        world, and the car, the traffic and the road share the one world; so
-        the race's definition names omi_physics over OPENGLCONTEXT_PHYSICS_ENGINE."""
+    def test_the_service_is_the_engine_s_default(self) -> None:
+        """The race names no engine: the car is a vehicle of the service, and
+        the car, the traffic and the road share the one world."""
         service = _session(traffic=3).world.physics
-        assert service.definition.engine == 'omi'
-        assert service.engine.name == 'omi_physics'
-        assert physics_definition().engine == 'omi'
+        assert service.definition.engine == PhysicsDefinition().engine
+        assert service.engine.name == PhysicsDefinition().engine
+        assert physics_definition().engine == PhysicsDefinition().engine
 
-    def test_the_arrays_the_car_reads_are_the_services_world(self) -> None:
+    def test_the_car_is_a_vehicle_of_the_service(self) -> None:
         session = _session()
-        assert session.car.vehicle.world is engine.inspect(session.world.physics)
+        assert session.car.vehicle.handle in session.world.physics.vehicles
+        assert session.car.vehicle.handle.chassis is session.car.chassis
 
     def test_a_frame_is_the_steps_the_service_ran(self) -> None:
         session = _session()
@@ -201,9 +203,8 @@ class TestThePhysicsServiceStepsTheWorld:
     def test_the_chassis_is_a_body_of_the_service(self) -> None:
         session = _session()
         assert isinstance(session.car.chassis, Body)
-        row = engine.slot_of(session.physics, session.car.chassis)
-        assert row == session.car.vehicle.body
-        assert engine.body_at(session.physics, row) is session.car.chassis
+        assert session.car.chassis.kind == 'dynamic' and session.car.chassis.alive
+        assert session.car.chassis.mass == session.car.spec.mass
 
     def test_closing_takes_the_car_and_the_rules_out_of_the_service(self) -> None:
         session = _session(driver=_Pedals())
@@ -230,7 +231,7 @@ class TestThePhysicsServiceStepsTheWorld:
 
     def test_gravity_is_the_figure_the_world_was_built_with(self) -> None:
         """Not a single-precision copy of it, which a node's field would hold."""
-        assert engine.inspect(_session().world.physics).gravity.gravity == 9.81
+        assert _session().world.physics.gravity == (0.0, -9.81, 0.0)
 
     def test_a_frame_poses_each_traffic_cars_node_where_its_body_is(self) -> None:
         session = _session(traffic=3)
@@ -610,12 +611,33 @@ def _drive_into(session, speed, frame=FRAME, seconds=6.0):
 
 
 def _touching(session, other):
-    """Whether the car and that one are in contact this step."""
-    physics = session.physics
-    pair = {engine.slot_of(physics, session.car.chassis),
-            engine.slot_of(physics, session.world.traffic.handle_of(other))}
-    return any({contact.a, contact.b} == pair
-               for contact in engine.inspect(physics).contacts)
+    """Whether the car and that one have been in contact since the last time this was asked."""
+    body = session.world.traffic.handle_of(other)
+    watch = _TOUCH_WATCHES.get(session)
+    if watch is None or watch.body is not body:
+        watch = _TOUCH_WATCHES[session] = _TouchWatch(session.car.chassis, body)
+    return watch.take()
+
+
+#: The watch :func:`_touching` keeps for each session it is asked about.
+_TOUCH_WATCHES: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+class _TouchWatch:
+    """The chassis's contacts with one body, heard through the service's handlers."""
+
+    def __init__(self, chassis, body):
+        self.body = body
+        self.met = False
+        self.handlers = [chassis.addEventHandler(event, self.saw, other=body)
+                         for event in ('hit', 'touching')]
+
+    def saw(self, collision):  # noqa: ARG002 a contact handler is given the collision
+        self.met = True
+
+    def take(self):
+        met, self.met = self.met, False
+        return met
 
 
 def _listening(session):
@@ -836,6 +858,10 @@ class TestEveryFailureIsWrittenDown:
         session = _session(traffic=1)
         session.advance(FRAME)
         _crash(session)
+        # The car is put back on the road beside where it stopped, which is on
+        # the roof of the car it hit; that car goes first, as the next crash
+        # brings its own.
+        session.world.traffic.release()
         session.return_to_track()
         session.advance(FRAME)
         kept, _other = _crash(session)
@@ -917,11 +943,12 @@ class TestACarAheadIsACarRatherThanAWall:
         session = _session(traffic=1)
         session.advance(FRAME)
         other = _traffic_at(session, session.across(), speed=26.0)
+        # The traffic places its bodies after the service's frame, and the
+        # service publishes what they were given in the frame after that.
         session.advance(FRAME)
-        row = engine.slot_of(session.physics, session.world.traffic.handle_of(other))
-        assert float(np.linalg.norm(
-            engine.inspect(session.physics).linear_velocity[row])) == pytest.approx(
-                26.0, abs=0.5)
+        session.advance(FRAME)
+        body = session.world.traffic.handle_of(other)
+        assert float(np.linalg.norm(body.velocity)) == pytest.approx(26.0, abs=0.5)
 
     def test_and_can_be_traced_back_from_the_body_that_was_hit(self) -> None:
         """What the physics answers with is a body."""

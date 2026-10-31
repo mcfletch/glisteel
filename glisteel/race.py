@@ -22,8 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
-
-from glisteel.omi_vehicle import Surface
+from OpenGLContext.physics.vehicles import Surface
 
 __all__ = ['Collisions', 'Lap', 'OffRoad', 'RaceTiming',
            'LOST', 'PATIENCE', 'ROUGH', 'SECTORS', 'SURVIVABLE',
