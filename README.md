@@ -657,8 +657,10 @@ at the contact, solved by the engine on its world thread every tick.
 `glisteel/vehicle.py` holds it (`CarVehicle`). The car's tuning is stated in
 newtons and car weights per metre (`CarTuning`, `car_wheels`) and mapped onto
 the engine's settings by `VehicleSettings.from_tuning`; `CarSpec` adds one
-setting of its own, the tyres' sideways grip at nine tenths of the wheels'
-`grip`, which keeps full lock from 17.5 to 22.5 m/s a slide rather than a roll.
+setting of its own, the tyres' sideways grip at three quarters of the wheels'
+`grip`: 1.43 g against the 1.52 g the car tips at, so steering, braking and
+the handbrake together, at any speed on flat tarmac, end in a slide rather
+than a roll.
 Everything about how *this* car feels is in `CarSpec`.
 
 Physics runs at a fixed 120 Hz and the controls are sampled inside that

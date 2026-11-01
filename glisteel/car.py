@@ -127,11 +127,18 @@ class CarSpec:
         drag=0.9))
 
     #: The tyres' sideways grip against their slip angle in degrees, as a
-    #: share of the wheels' ``grip``: nine tenths at every angle. The limit of
-    #: a corner has to be the tyres and not the car tipping. At full grip, full
-    #: lock from 17.5 to 22.5 m/s put the car on its roof; at nine tenths it
-    #: rolls no more than a degree from 12.5 to 60 m/s, and slides.
-    lateral_friction: tuple[tuple[float, float], ...] = ((0.0, 0.9), (90.0, 0.9))
+    #: share of the wheels' ``grip``: three quarters at every angle. The limit
+    #: of a corner has to be the tyres and not the car tipping. The car tips at
+    #: 1.52 g (``(track / 2) / h``, h the settled 0.56 m), and three quarters
+    #: of 1.9 is 1.43 g; downforce raises both alike. Full lock from 20 to 27.5
+    #: m/s asks for about 1.4 g of the car's weight, so tyres holding more than
+    #: the tip leave the car on two wheels, and braking or the handbrake with
+    #: the lock rolls it. Jolt's tyres limit braking and sideways grip apart,
+    #: with no share of one budget between them. At three quarters braking and
+    #: lock together lean the car at most 1.4 degrees from 10 to 60 m/s, and
+    #: full lock at 27 m/s pulls 1.80 g. At 0.8 the car rolls; at 0.7 the
+    #: autopilot, put 6 m off the line, swings across it without settling.
+    lateral_friction: tuple[tuple[float, float], ...] = ((0.0, 0.75), (90.0, 0.75))
 
     def wheels(self) -> list[Any]:
         """The four wheels, rear-driven, front-steered."""

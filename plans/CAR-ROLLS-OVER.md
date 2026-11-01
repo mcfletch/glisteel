@@ -86,3 +86,58 @@ corner on, and full lock at speed leaves the car on its wheels.
 `tests/test_driver.py::TestHoldingTheLine::test_a_car_put_off_the_line_comes_back_to_it`
 now asserts the car is upright; it used to pass while the car was on its roof,
 because the wreck happened to stop inside the two metres it allowed.
+
+## On Jolt: braking and steering together (2026-11-01, fixed)
+
+On the engine's Jolt vehicle the tyres' sideways grip was 0.9 of `grip`,
+1.71 g, above the 1.52 g the car tips at. Full lock alone held at most 1
+degree of lean, because the steering lock decides the corner: from 20 to 27.5
+m/s it asks for about 1.4 g of the car's weight once downforce is counted,
+and the car ran on four wheels with 400 N left on the inside ones. Brake or
+handbrake with the lock lifted the inside wheels to 0 N within 0.1 s, and the
+car rolled over within 1.3 to 2.1 s. Jolt limits a tyre's braking and
+sideways grip apart, so braking took nothing from the sideways grip;
+`omi_physics` shared one budget between them and never leant past 1.5
+degrees.
+
+Grid on flat tarmac: 15 speeds from 10 to 60 m/s; brake 0, 0.25, 0.5, 0.75,
+1; lock 0.5, 0.75, 1; handbrake on and off; both given at once, over 0.5 s and
+over 1.5 s (1,350 drives).
+
+| lateral share | tyres hold | most lean | rolled over |
+|---|---|---|---|
+| 0.9 | 1.71 g | 85.9 degrees | inputs at once from 20 to 27.5 m/s, lock 0.75 and up |
+| 0.85 | 1.62 g | 85.8 | the same band |
+| 0.8 | 1.52 g | 85.2 | handbrake, brake and full lock at 27.5 m/s |
+| 0.78 | 1.48 g | 1.75 | none |
+| **0.75** | **1.43 g** | **1.4** | **none** |
+| 0.7 | 1.33 g | 1.3 | none |
+
+The 0.85 and 0.8 rows ran a smaller grid: brake 0, 0.5, 1; lock 0.5, 1;
+inputs given at once. Wound on over 0.5 s or more, 0.9 leant at most 3.1
+degrees (handbrake, brake and full lock at 27.5 m/s) and did not roll.
+
+0.75 rather than 0.7: at 0.7 `tests/test_driver.py`'s autopilot, put 6 m off
+the line, swings 6 to 8 m across it for 16 s at 11 to 20 m/s without settling;
+at 0.75 it settles within 10 s, as at 0.9 within 7 s. The tip is 5% above what
+the tyres hold.
+
+Anti-roll bars of 30 kN/m made it worse (rolled at 25 to 30 m/s with the
+handbrake): they lift the inside wheel sooner. A centre of mass 0.15 m lower
+(pyjoltphysics' `center_of_mass`, which the engine's bodies do not take) also
+stopped the roll, but it cut the launch to 27.1 m/s at 2.3 s and the corner at
+steer 0.5 to 0.61 g. A shared tyre budget in pyjoltphysics was not built: the
+loaded outside wheels brake with 4 kN of about 19 kN of grip, which leaves 98%
+of their sideways grip, and full lock alone with no brake runs at the same edge.
+
+Handling at 0.75 against `omi_physics`' car (the differential scenarios of
+openglcontext's `plans/NATIVE-PHYSICS.md`, P6a, from a settled start): launch
+29.5, 45.1, 60.5 m/s (omi 30.2, 45.8, 61.0); braking distance over v squared
+0.0370 (0.0362); cornering at steer 0.5, 0.3 and 1.0: 0.691, 0.548 and 1.800 g
+(0.720, 0.546, 1.837), yaw rate 0.463, 0.195 and 0.643 rad/s (0.464, 0.190,
+0.648). At 0.9 the cornering was 0.731, 0.555 and 1.875 g; launch and braking
+do not change with the lateral share.
+
+The cases: `tests/test_feel.py::TestItSlidesRatherThanRolls`, the tyres' hold
+under 0.95 of the tip, and the brake, lock and handbrake grid at eleven speeds
+(264 drives, about 35 s).

@@ -12,6 +12,7 @@ off rather than needing a test written afterwards; see
 """
 
 import functools
+import itertools
 
 import numpy as np
 import pytest
@@ -345,6 +346,76 @@ class TestItSlidesRatherThanRolls:
                     rolled.append(speed)
                     break
         assert not rolled, 'rolled over at %s m/s' % rolled
+
+    def test_the_tyres_let_go_before_the_car_tips(self) -> None:
+        """The sideways grip the tyres have is under what tips the car.
+
+        Downforce adds to both alike, so the margin holds at every speed. With
+        the tyres at or past the tip, the steering lock decides whether the car
+        goes over: full lock from 20 to 27.5 m/s asks for about what the car
+        tips at, and braking or the handbrake with it lifts the inside wheels.
+        """
+        spec = CarSpec()
+        grip = max(wheel.grip for wheel in spec.wheels())
+        sideways = grip * max(share for _, share in spec.lateral_friction)
+        tips = (spec.track / 2.0) / self.settled_height()
+        assert sideways < 0.95 * tips, (
+            'tyres hold %.2f g, the car tips at %.2f g' % (sideways, tips))
+
+    #: The most a car still on four wheels leans, in degrees. The hardest
+    #: inputs lean it 1.4 degrees; a car up on two wheels passes 3 on its way
+    #: over, and one that goes over ends past 80.
+    ON_FOUR_WHEELS = 3.0
+
+    @staticmethod
+    def _lean(car) -> float:
+        """How far the car leans from upright, in degrees."""
+        up = float(np.clip(car.vehicle.up()[1], -1.0, 1.0))
+        return float(np.degrees(np.arccos(up)))
+
+    def _most_lean(self, speed, brake, lock, handbrake, ramp, seconds=3.0) -> float:
+        """The car brought to ``speed`` m/s, then given the brake and the lock.
+
+        Both reach their values over ``ramp`` seconds (0: at once) and are held
+        for ``seconds``, with the handbrake on or off and no throttle. The
+        answer is the most the car leant meanwhile.
+        """
+        world, car = self._flat()
+        for _ in range(int(1.0 / PHYSICS_STEP)):
+            car.control(0.0, 0.0, 0.0)
+            world.frame(PHYSICS_STEP)
+        while car.speed() < speed:
+            car.control(1.0, 0.0, 0.0)
+            world.frame(PHYSICS_STEP)
+        most = 0.0
+        for step in range(int(seconds / PHYSICS_STEP)):
+            share = min(1.0, step * PHYSICS_STEP / ramp) if ramp else 1.0
+            car.vehicle.handle.set_input(throttle=0.0, steer=lock * share,
+                                         brake=brake * share,
+                                         handbrake=1.0 if handbrake else 0.0)
+            world.frame(PHYSICS_STEP)
+            most = max(most, self._lean(car))
+            if car.upside_down():
+                break
+        return most
+
+    @pytest.mark.parametrize('speed', [10.0, 15.0, 17.5, 20.0, 22.5, 25.0, 27.5,
+                                       30.0, 40.0, 50.0, 60.0])
+    def test_braking_and_steering_together_keep_it_on_four_wheels(self, speed) -> None:
+        """Brake, lock and handbrake in every combination, given at once or wound on.
+
+        Half and full brake, three quarters and full lock, handbrake on and
+        off, each at once and over half a second: the car leans no more than
+        a car on four wheels does.
+        """
+        leaning = {}
+        for brake, lock, handbrake, ramp in itertools.product(
+                (0.0, 0.5, 1.0), (0.75, 1.0), (False, True), (0.0, 0.5)):
+            most = self._most_lean(speed, brake, lock, handbrake, ramp)
+            if most > self.ON_FOUR_WHEELS:
+                leaning[(brake, lock, handbrake, ramp)] = round(most, 1)
+        assert not leaning, (
+            'at %.1f m/s, (brake, lock, handbrake, ramp): degrees %s' % (speed, leaning))
 
 
 if __name__ == '__main__':
