@@ -209,7 +209,7 @@ class TestADrivenCarIsHeard:
     def test_driving_straight_is_rolling_and_no_more(self, car):
         world, driven = car
         track = Soundtrack()
-        gains = self.drive(world, driven, track, 2.0, lambda t: 0.0)
+        gains = self.drive(world, driven, track, 2.0, lambda _t: 0.0)
         rolling = settled(CarSound(), **_driving(speed=driven.speed())).tyres.gain
         assert gains[-1] == pytest.approx(rolling, rel=0.05)
 
