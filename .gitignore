@@ -6,6 +6,7 @@
 .ruff_cache/
 .tox/
 .venv/
+.claude/
 __pycache__/
 build/
 dist/
