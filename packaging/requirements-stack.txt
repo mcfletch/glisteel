@@ -11,8 +11,8 @@
 # The two `accelerate` distributions are compiled extensions. They are not
 # optional: the engine requires both.
 
-PyOpenGL>=4.0.0a7
-PyOpenGL-accelerate>=4.0.0a7
+PyOpenGL>=4.0.0
+PyOpenGL-accelerate>=4.0.0
 simpleparse>=3.0.1a2
 PyVRML97>=2.4.0a3
 PyVRML97-accelerate>=2.4.0a3
