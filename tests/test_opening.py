@@ -11,7 +11,7 @@ the ones that cannot, is a question about a world and a track.
 """
 import pytest
 
-from glisteel.game import main, opening_fault
+from glisteel.game import Options, choose_the_forest_aside, main, opening_fault
 from glisteel.world import RaceWorld
 
 
@@ -52,3 +52,26 @@ class TestAWorldThatIsNotThere:
         # rather than a traceback.
         assert main([str(tmp_path / 'gone' / 'tileset.json')]) == 1
         assert 'gone' in capsys.readouterr().err
+
+
+class _Planted:
+    def __init__(self):
+        self.background = False
+        self.terrain = type('Terrain', (), {'vegetation': self})()
+
+
+class TestWhereTheForestIsChosen:
+    def test_a_drive_chooses_it_off_the_frame(self) -> None:
+        world = _Planted()
+        choose_the_forest_aside(world, Options(world='w'))
+        assert world.background
+
+    @pytest.mark.parametrize('asked', [{'picture': True}, {'capture': 'a.png'}, {'record': 'a.mp4'}])
+    def test_a_picture_or_a_recording_chooses_it_as_it_goes(self, asked) -> None:
+        world = _Planted()
+        choose_the_forest_aside(world, Options(world='w', **asked))
+        assert not world.background
+
+    def test_a_world_with_no_forest_has_nothing_to_choose(self) -> None:
+        world = type('World', (), {'terrain': type('Terrain', (), {'vegetation': None})()})()
+        choose_the_forest_aside(world, Options(world='w'))

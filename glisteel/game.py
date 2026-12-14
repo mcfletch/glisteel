@@ -273,6 +273,7 @@ class GlisteelContext(RecordingMixin, Context):
             return
         self.close()
         self.track = track
+        choose_the_forest_aside(world, self.config)
         self.session = Session(world, self._car_spec(),
                                view=self.config.view,
                                laps=self.config.laps,
@@ -845,6 +846,17 @@ def opening_fault(world: Any, track: Any) -> str | None:
         return ("%s carries no roads, so there is nothing to race on. Bake a "
                 "world with a circuit in it." % track.tileset)
     return None
+
+
+def choose_the_forest_aside(world: Any, config: Options) -> None:
+    """Have a driven world choose its trees on a worker, so that no frame waits for it.
+
+    A picture, a capture or a recording chooses them in the frame, which makes it
+    the same run twice.
+    """
+    vegetation = world.terrain.vegetation
+    if vegetation is not None:
+        vegetation.background = not (config.picture or config.capture or config.record)
 
 
 def race_fog() -> Any:
