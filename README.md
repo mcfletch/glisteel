@@ -303,7 +303,9 @@ bonnet; the chase view is what a player catching a slide wants. For the cockpit
 view the player's own bodywork is left out of the frame — the eye is inside it —
 and the interior and the canopy stay, because they are what that view is *of*: a
 dashboard, a wheel that turns as you steer, and the road seen through glass the
-light bends going through.
+light bends going through. The cockpit and bonnet views bank with the car, so on
+a banked road the car stays square in the frame and the world tilts; the chase
+view stays level.
 
 ## Getting it as a binary
 

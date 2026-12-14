@@ -7,12 +7,14 @@ import numpy as np
 import pytest
 from OpenGLContext.contentpacks import publish, vehicles
 from OpenGLContext.contentpacks.store import ContentStore
+from OpenGLContext.move.viewplatform import ViewPlatform
 from OpenGLContext.testing.vehicle import car_document, glb
 from test_menu import widget
 
 from glisteel import garage, menu
 from glisteel.camera import COCKPIT_DIP, ChaseCamera
 from glisteel.car import Car, CarSpec
+from glisteel.interfaces import Mounts
 from glisteel.options import Options
 from glisteel.preferences import Preferences
 from glisteel.world import standalone_physics, static_ground
@@ -161,6 +163,34 @@ class TestACarFromAPack:
         assert car.node.children[0].whichChoice == 0
 
 
+class _Banked:
+    """A car heading down -Z, rolled ``bank`` radians with its right side low, as a camera sees one."""
+
+    mounts = Mounts(cockpit=(-0.4, 0.7, 0.1), bonnet=(0.0, 0.7, -0.8), chase_back=4.5, chase_up=1.7, chase_aim=1.0)
+    position = np.array([3.0, 2.0, 5.0])
+
+    def __init__(self, bank):
+        self.right = np.array([math.cos(bank), -math.sin(bank), 0.0])
+        self.up = np.array([math.sin(bank), math.cos(bank), 0.0])
+
+    def forward(self):
+        return np.array([0.0, 0.0, -1.0])
+
+    def speed(self):
+        return 0.0
+
+    def to_world(self, offset):
+        x, y, z = offset
+        return self.position + x * self.right + y * self.up - z * self.forward()
+
+
+def _on_screen(pose, direction):
+    """A world ``direction`` as the view platform aimed at ``pose`` shows it: right, up, towards the viewer."""
+    platform = ViewPlatform()
+    platform.setOrientation(pose.orientation())
+    return (np.array([*direction, 0.0]) @ platform.modelMatrix())[:3]
+
+
 class TestItsCameras:
     @pytest.mark.usefixtures('installed')
     def test_the_cockpit_eye_is_the_driver_s_and_rides_the_chassis(self, floor):
@@ -183,6 +213,18 @@ class TestItsCameras:
         assert float(np.dot(behind, car.forward())) == pytest.approx(-(length / 2.0 + 2.0), abs=0.05)
         ground = car.position[1] - car.model.car.ride_height
         assert pose.position[1] - ground > height                  # it looks over the roof
+
+    @pytest.mark.parametrize('view', ['cockpit', 'bonnet'])
+    def test_from_the_car_the_picture_banks_with_it(self, view):
+        """The cabin stays upright on screen on a banked road, and the world is what tilts."""
+        car = _Banked(math.radians(7.0))
+        up = _on_screen(ChaseCamera(view).update(car, STEP), car.up)
+        assert up[0] == pytest.approx(0.0, abs=1e-6) and up[1] > 0.9
+        assert abs(_on_screen(ChaseCamera(view).update(car, STEP), (0.0, 1.0, 0.0))[0]) > 0.1
+
+    def test_the_chase_view_stays_level_on_a_bank(self):
+        pose = ChaseCamera('chase').update(_Banked(math.radians(7.0)), STEP)
+        assert _on_screen(pose, (0.0, 1.0, 0.0))[0] == pytest.approx(0.0, abs=1e-6)
 
     def test_the_game_s_own_car_keeps_its_views(self, floor):
         car = Car(floor, position=(0.0, 1.0, 0.0))

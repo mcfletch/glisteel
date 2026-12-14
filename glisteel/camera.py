@@ -22,10 +22,11 @@ says so and the game hides the player's own car for that view -- see
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
+from OpenGLContext import quaternion
 
 from glisteel.car import BODY_HEIGHT, BODY_LENGTH
 from glisteel.geometry import yaw_of
@@ -97,10 +98,11 @@ MAXIMUM_PULL_BACK = 1.5
 
 @dataclass
 class CameraPose:
-    """Where the camera is and what it is looking at."""
+    """Where the camera is, what it is looking at and which way is up on its screen."""
 
     position: np.ndarray
     target: np.ndarray
+    up: np.ndarray = field(default_factory=lambda: UP.copy())
 
     def heading(self) -> float:
         """Yaw in radians from -Z, for a view platform that wants angles."""
@@ -113,6 +115,23 @@ class CameraPose:
         if length < 1e-9:                        # pragma: no cover - same point
             return 0.0
         return math.asin(float(forward[1]) / length)
+
+    def roll(self) -> float:
+        """How far :attr:`up` leans from upright about the line of sight, in radians, positive to the right."""
+        forward = self.target - self.position
+        right = np.cross(forward, UP)
+        length = float(np.linalg.norm(right))
+        if length < 1e-9:                        # pragma: no cover - looking straight up or down
+            return 0.0
+        right = right / length
+        upright = np.cross(right, forward / np.linalg.norm(forward))
+        return math.atan2(float(np.dot(self.up, right)), float(np.dot(self.up, upright)))
+
+    def orientation(self) -> Any:
+        """The rotation a view platform is given to look this way."""
+        return (quaternion.fromXYZR(0, 0, 1, self.roll())
+                * quaternion.fromXYZR(1, 0, 0, -self.pitch())
+                * quaternion.fromXYZR(0, 1, 0, self.heading()))
 
 
 class ChaseCamera:
@@ -162,7 +181,7 @@ class ChaseCamera:
         self._position = None
 
     def update(self, car: CarLike, dt: float) -> CameraPose:
-        wanted, target = self._wanted(car)
+        wanted, target, up = self._wanted(car)
         if self.onboard or self._position is None or dt <= 0:
             self._position = wanted
         else:
@@ -170,9 +189,9 @@ class ChaseCamera:
             # result does not change with the frame rate.
             blend = 1.0 - math.exp(-CHASE_RESPONSE * dt)
             self._position = self._position + (wanted - self._position) * blend
-        return CameraPose(position=self._position.copy(), target=target)
+        return CameraPose(position=self._position.copy(), target=target, up=up)
 
-    def _wanted(self, car: CarLike) -> tuple[np.ndarray, np.ndarray]:
+    def _wanted(self, car: CarLike) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         mounts = getattr(car, 'mounts', None)
         if mounts is not None:
             return self._mounted(car, mounts)
@@ -187,32 +206,31 @@ class ChaseCamera:
             # On the car's own centreline: it seats two in single file, so
             # there is no side for the driver to sit on.
             eye = position - flat * COCKPIT_BACK + UP * COCKPIT_UP
-            return eye, eye + flat * AHEAD_VIEW
+            return eye, eye + flat * AHEAD_VIEW, UP
         if self.mode == 'bonnet':
             eye = position + flat * BONNET_AHEAD + UP * BONNET_UP
-            return eye, eye + flat * AHEAD_VIEW
+            return eye, eye + flat * AHEAD_VIEW, UP
         eye = position - flat * _pulled_back(CHASE_BACK, car) + UP * CHASE_UP
-        return eye, position + flat * CHASE_AHEAD + UP * 0.8
+        return eye, position + flat * CHASE_AHEAD + UP * 0.8, UP
 
-    def _mounted(self, car: Any, mounts: Mounts) -> tuple[np.ndarray, np.ndarray]:
+    def _mounted(self, car: Any, mounts: Mounts) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The pose for a car that says where its cameras are.
 
-        The views from inside are bolted to the chassis; the chase view stays level behind it.
+        The views from the car are bolted to the chassis and bank with it; the chase view stays level behind it.
         """
         forward = np.asarray(car.forward(), dtype='d')
         if self.mode in ('cockpit', 'bonnet'):
+            x, y, z = mounts.bonnet if self.mode == 'bonnet' else mounts.cockpit
+            eye = car.to_world((x, y, z))
+            up = car.to_world((x, y + 1.0, z)) - eye
             if self.mode == 'bonnet':
-                eye = car.to_world(mounts.bonnet)
-                return eye, eye + forward * AHEAD_VIEW
-            eye = car.to_world(mounts.cockpit)
-            x, y, z = mounts.cockpit
-            down = eye - car.to_world((x, y + 1.0, z))          # the car's own down
-            aim = forward * math.cos(COCKPIT_DIP) + down * math.sin(COCKPIT_DIP)
-            return eye, eye + aim * AHEAD_VIEW
+                return eye, eye + forward * AHEAD_VIEW, up
+            aim = forward * math.cos(COCKPIT_DIP) - up * math.sin(COCKPIT_DIP)
+            return eye, eye + aim * AHEAD_VIEW, up
         flat = _level(forward)
         position = np.asarray(car.position, dtype='d')
         eye = position - flat * _pulled_back(mounts.chase_back, car) + UP * mounts.chase_up
-        return eye, position + flat * CHASE_AHEAD + UP * mounts.chase_aim
+        return eye, position + flat * CHASE_AHEAD + UP * mounts.chase_aim, UP
 
 
 def _level(forward: np.ndarray) -> np.ndarray:

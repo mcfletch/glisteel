@@ -46,7 +46,7 @@ import numpy as np
 # The engine reads these at import time, so they are set before it is imported.
 os.environ.setdefault('OPENGLCONTEXT_RENDERER', 'pbr')  # noqa: TID251 the program's start-up sets the environment the engine reads
 
-from OpenGLContext import quaternion, telemetry
+from OpenGLContext import telemetry
 from OpenGLContext.capture import SettleCapture
 from OpenGLContext.contentpacks.fetch import FetchJob
 from OpenGLContext.context import Context
@@ -694,9 +694,7 @@ class GlisteelContext(RecordingMixin, Context):
 
     def _aim(self, pose: Any) -> None:           # pragma: no cover - needs a window
         self.platform.setPosition(tuple(float(v) for v in pose.position))
-        aim = (quaternion.fromXYZR(1, 0, 0, -pose.pitch())
-               * quaternion.fromXYZR(0, 1, 0, pose.heading()))
-        self.platform.setOrientation(aim)
+        self.platform.setOrientation(pose.orientation())
 
     def _update_hud(self) -> None:               # pragma: no cover - needs a window
         if self.hud is None or self.session is None:
