@@ -59,9 +59,13 @@ class Preferences:
         #: scheme is called is dropped rather than carried: a file edited by
         #: hand, or written by a build that offered more ways than this one.
         self.control: str | None = _a_scheme(found.get('control'))
+        #: Which car, by name, or None for the game's own. The car may no longer
+        #: be installed, which :meth:`glisteel.options.Options.driving_car` asks.
+        car = found.get('car')
+        self.car: str | None = car if isinstance(car, str) else None
 
     def __repr__(self) -> str:
-        return 'Preferences(control=%r, %r)' % (self.control, self.path)
+        return 'Preferences(control=%r, car=%r, %r)' % (self.control, self.car, self.path)
 
     def save(self) -> str | None:
         """Write the settings out; answer where they went, or None for nothing.
@@ -77,6 +81,8 @@ class Preferences:
         document: dict[str, Any] = {}
         if self.control:
             document['control'] = self.control
+        if self.car:
+            document['car'] = self.car
         if not document:
             return None
         try:

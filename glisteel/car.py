@@ -38,6 +38,7 @@ from OpenGLContext.scenegraph.switch import Switch
 from OpenGLContext.scenegraph.transform import Transform
 
 from glisteel import models
+from glisteel.interfaces import Mounts
 from glisteel.vehicle import CarTuning, CarVehicle, car_wheels
 
 log = logging.getLogger(__name__)
@@ -140,6 +141,26 @@ class CarSpec:
     #: autopilot, put 6 m off the line, swings across it without settling.
     lateral_friction: tuple[tuple[float, float], ...] = ((0.0, 0.75), (90.0, 0.75))
 
+    def build(self, physics: Physics, position: Any = (0.0, 2.0, 0.0), heading: float = 0.0) -> Car:
+        """This kind of car, standing in ``physics``."""
+        return Car(physics, self, position=position, heading=heading)
+
+    def collider(self) -> tuple[float, float, float]:
+        """The box the chassis collides as: the lower body, not the whole car.
+
+        A collider is centred on the body it belongs to, so a box tall enough to take in the canopy would reach as far
+        below the floor as the canopy stands above it and catch on the road the wheels are holding the car off.
+        """
+        return (BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH)
+
+    def changes(self, gravity: float) -> dict[str, Any]:  # noqa: ARG002 another kind of car states its springs by its weight
+        """What the vehicle is given beyond its tuning and wheels."""
+        return {'lateral_friction': self.lateral_friction}
+
+    def mounts(self) -> Mounts | None:
+        """Where this car's cameras are, or None for the game's own car's (:mod:`glisteel.camera`)."""
+        return None
+
     def wheels(self) -> list[Any]:
         """The four wheels, rear-driven, front-steered."""
         return car_wheels(wheelbase=self.wheelbase, track=self.track,
@@ -167,21 +188,17 @@ class Car:
         #: :class:`~glisteel.world.RaceWorld` it is driven in, which the car
         #: does not know about.
         self.physics = physics
-        # The lower body, not the whole car. A collider is centred on the body
-        # it belongs to, so a box tall enough to take in the canopy would reach
-        # as far below the floor as the canopy stands above it and catch on the
-        # road the wheels are holding the car off. What the taller box would add
-        # is a glass roof to hit things with; what it would cost is the car
-        # riding on its own collider.
         #: The chassis, as a body of the service.
         self.chassis = physics.add_dynamic(
-            None, Proxy.box((BODY_WIDTH, BODY_HEIGHT, BODY_LENGTH)),
+            None, Proxy.box(self.spec.collider()),
             mass=self.spec.mass, linear_damping=0.0, angular_damping=0.4,
             translation=tuple(float(v) for v in position))
+        gravity = float(np.linalg.norm(physics.gravity)) or 9.81
         self.vehicle = CarVehicle(physics, self.chassis, self.spec.wheels(), self.spec.tuning,
-                                  gravity=float(np.linalg.norm(physics.gravity)) or 9.81,
-                                  lateral_friction=self.spec.lateral_friction)
+                                  gravity=gravity, **self.spec.changes(gravity))
         self.vehicle.place(position, heading)
+        #: Where its cameras are, or None for the game's own car's.
+        self.mounts = self.spec.mounts()
         #: What poses the steering wheel, or None where the model carries no
         #: ``steer`` clip -- the primitive car, or a model exported without it.
         self._steering: Any = None
@@ -246,6 +263,10 @@ class Car:
     def forward(self) -> np.ndarray:
         return self.vehicle.forward()
 
+    def to_world(self, offset: Any) -> np.ndarray:
+        """Where a point of the car, x to the right, y up and z back of the chassis's origin, is in the world."""
+        return np.asarray(self.position + np.asarray(offset, dtype='d') @ self.chassis.matrix[:3, :3], dtype='d')
+
     def upside_down(self) -> bool:
         """Whether the car has ended up on its roof."""
         return bool(self.vehicle.up()[1] < 0.1)
@@ -256,6 +277,10 @@ class Car:
         """Move the scenegraph onto the simulation, and turn the wheels."""
         self.node.translation = tuple(float(v) for v in self.position)
         self.node.rotation = tuple(float(v) for v in self.vehicle.chassis.rotation)
+        self._pose(dt)
+
+    def _pose(self, dt: float) -> None:
+        """Turn what moves on the car: the wheels on their springs and the steering wheel."""
         for index, (wheel, node) in enumerate(
                 zip(self.vehicle.wheels, self._wheel_nodes, strict=True)):
             local = np.asarray(wheel.spec.position, dtype='d')

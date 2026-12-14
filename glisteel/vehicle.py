@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -55,14 +55,16 @@ class CarVehicle:
     """A car's chassis, on the wheels its tuning describes, in a physics service.
 
     ``chassis`` is the dynamic body of the car; ``wheels`` and ``tuning``
-    say how it drives. ``changes`` replace fields of the
+    say how it drives. ``preload`` is how far each wheel's spring is compressed
+    at full droop, in metres, for a car whose springs are stated by its weight.
+    ``changes`` replace fields of the
     :class:`~OpenGLContext.physics.vehicles.VehicleSettings` the tuning maps
     to, for what the race asks of this car beyond its tuning.
     """
 
     def __init__(self, physics: Physics, chassis: Body, wheels: Sequence[CarWheel],
                  tuning: CarTuning | None = None, gravity: float = 9.81,
-                 **changes: Any) -> None:
+                 preload: Sequence[float] | None = None, **changes: Any) -> None:
         self.physics = physics
         self.chassis = chassis
         self.tuning = tuning or CarTuning()
@@ -70,6 +72,9 @@ class CarVehicle:
         #: What the engine was given.
         self.settings = VehicleSettings.from_tuning(self.tuning, self.specs, chassis.mass,
                                                     gravity, **changes)
+        if preload is not None:
+            self.settings = replace(self.settings, wheels=tuple(
+                replace(wheel, preload=held) for wheel, held in zip(self.settings.wheels, preload, strict=True)))
         #: The engine's vehicle.
         self.handle = physics.add_vehicle(chassis, self.settings)
         self._surface = TARMAC

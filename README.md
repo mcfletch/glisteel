@@ -38,6 +38,29 @@ the section below says what each is. `glisteel --autopilot` drives itself, which
 the same code an opponent car would use; `--view chase` starts in a view other
 than the driver's seat.
 
+### Choosing a car
+
+Menu → Car offers the game's own car, GLinting Steel GT, and every car of the
+vehicle packs installed on this machine. A choice made during a race starts the
+race again in that car, and is remembered for the next run. `--car NAME` picks
+one for a run (`--car gt` is the game's own), and `--paint NAME` paints an
+installed car in one of its colours: `white`, `silver`, `black`, `red`, `blue`,
+`green` or `yellow` for the cars of
+[blender-vehicles](https://github.com/mcfletch/blender-vehicles).
+
+```bash
+glisteel --car wagon79 --paint red --view chase
+```
+
+A pack's car drives by its own figures: its mass, power, brakes, drag, tyre
+grip and springs, which are a real car's of its kind. From the driver's seat you
+see its own interior, steering wheel, instruments and speed needle, and the
+chase view stands off by its size. Its brake and reversing lamps light.
+
+Vehicle packs are content packs installed in a store of their own
+(`OpenGLContext.contentpacks.vehicles`). A blender-vehicles checkout builds and
+installs its cars with `./release-assets.py --install`.
+
 Naming a world that is not there is a message and a non-zero status, which is
 what a script wants. Picking one from the track chooser that cannot be raced —
 moved since it was listed, or baked without a circuit in it — puts the reason on
@@ -401,6 +424,7 @@ what makes it a *game*.
 | `tools/cars.py` | the Blender script that **generates** the hero car, its wheels and all five traffic vehicles |
 | `reflections.py` | what the car reflects, and how that follows the road |
 | `camera.py` | where the player watches from |
+| `garage.py` | the cars on offer, and a car from an installed vehicle pack |
 | `driver.py` | the autopilot: pure pursuit, a speed the corner allows, and a stand-in that drives through the controls |
 | `race.py` | lap timing that a shortcut does not fool, and leaving the road |
 | `run.py` | which part of the race this is, and what it lets through to the car |

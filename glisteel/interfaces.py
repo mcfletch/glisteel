@@ -17,6 +17,7 @@ that takes one asks.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
 import numpy as np
@@ -53,6 +54,21 @@ class VehicleLike(Protocol):
     def turning_radius(self, speed: float = 0.0) -> float:
         """The tightest circle it will hold at that speed, in metres."""
         ...                                      # pragma: no cover - a protocol
+
+
+@dataclass(frozen=True)
+class Mounts:
+    """Where a car's cameras are, from its chassis's origin, in metres: x to the right, y up, z back.
+
+    ``cockpit`` and ``bonnet`` ride the chassis, pitching and rolling with it. The chase camera stands ``chase_back``
+    behind and ``chase_up`` above the origin, level, and looks at a point ``chase_aim`` above it, ahead of the car.
+    """
+
+    cockpit: tuple[float, float, float]
+    bonnet: tuple[float, float, float]
+    chase_back: float
+    chase_up: float
+    chase_aim: float
 
 
 @runtime_checkable

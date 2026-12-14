@@ -48,7 +48,7 @@ from glisteel import schemes
 
 __all__ = ['ALL_HERE', 'BEST', 'FINISHED', 'GAME_TITLE', 'NEVER_DRIVEN',
            'NO_TRACKS', 'STOPPED', 'Downloads', 'download_screen',
-           'driving_screen', 'first_run_screen',
+           'car_screen', 'driving_screen', 'first_run_screen',
            'finish_screen', 'main_menu', 'track_screen']
 
 #: The name of the game, in exactly one place.
@@ -89,7 +89,8 @@ def main_menu(on_drive: Callable[[], None] | None = None,
               on_quit: Callable[[], None] | None = None,
               on_resume: Callable[[], None] | None = None,
               on_driving: Callable[[], None] | None = None,
-              subtitle: str = '') -> Panel:
+              subtitle: str = '',
+              on_car: Callable[[], None] | None = None) -> Panel:
     """The first screen, and the one Escape brings up mid-race.
 
     From a standing start there is nothing behind it, so Escape does nothing and
@@ -103,6 +104,7 @@ def main_menu(on_drive: Callable[[], None] | None = None,
         ('resume', 'Resume', on_resume, True) if racing else None,
         ('drive', 'Drive', on_drive, not racing),
         ('tracks', 'Tracks', on_tracks, False),
+        ('car', 'Car', on_car, False),
         ('driving', 'Driving', on_driving, False),
         ('settings', 'Settings', on_settings, False),
         ('quit', 'Quit', on_quit, False),
@@ -190,6 +192,50 @@ def track_screen(tracks: Sequence[Any],
 
     drive.on_activate = lambda _widget: finish(True)
     downloads.on_activate = wanted_more
+    cancel.on_activate = lambda _widget: finish(False)
+    panel.on_close = lambda _closing: finish(False)
+    return panel
+
+
+def car_screen(cars: Sequence[Any],
+               chosen: str | None = None,
+               on_choose: Callable[[str], None] | None = None,
+               on_cancel: Callable[[], None] | None = None) -> Panel:
+    """Which car to drive: each :class:`~glisteel.garage.Choice` by its picture and what it is."""
+    names = [car.name for car in cars]
+    titles = {car.name: car.title for car in cars}
+    picker = Carousel(
+        name='car', visibleCount=TRACKS_SHOWN, options=names,
+        optionLabels=[car.title for car in cars],
+        optionImages=[car.preview for car in cars],
+        value=chosen if chosen in names else names[0])
+    caption = Label(text=titles[picker.value], wrap=True, name='what')
+    use = Button(text='Use this', name='use', role='primary')
+    cancel = Button(text='Cancel', name='cancel')
+
+    def picked(widget: Any) -> None:
+        caption.text = titles.get(widget.value, '')
+    picker.on_change = picked
+
+    panel = Panel(title='Car', scrim=True, modal=True,
+                  preferredColumns=MENU_COLUMNS * 2,
+                  children=[Column(spacing=4, children=[
+                      picker, caption, Separator(top=6),
+                      Row(spacing=8, children=[Spacer(), cancel, use])])])
+    answered = False
+
+    def finish(used: bool) -> None:
+        nonlocal answered
+        if answered:
+            return
+        answered = True
+        panel.close(used)
+        if used and on_choose is not None:
+            on_choose(str(picker.value))
+        elif not used and on_cancel is not None:
+            on_cancel()
+
+    use.on_activate = lambda _widget: finish(True)
     cancel.on_activate = lambda _widget: finish(False)
     panel.on_close = lambda _closing: finish(False)
     return panel

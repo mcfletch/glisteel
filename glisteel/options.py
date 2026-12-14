@@ -19,7 +19,7 @@ import argparse
 from dataclasses import dataclass, field, fields
 from typing import Any
 
-from glisteel import schemes
+from glisteel import garage, schemes
 from glisteel.assist import STRENGTH
 from glisteel.camera import VIEWS
 from glisteel.driver import PACE
@@ -98,6 +98,10 @@ class Options:
     telemetry: str | None = None
     #: Which view the run starts in, one of :data:`glisteel.camera.VIEWS`.
     view: str = VIEWS[0]
+    #: Which car to drive, by its name among :func:`glisteel.garage.choices`, or None for the player's last choice.
+    car: str | None = None
+    #: One of an installed car's paint variants, or None for the colour it was made in.
+    paint: str | None = None
     #: The window, in pixels.
     size: tuple[int, int] = DEFAULT_SIZE
 
@@ -145,6 +149,10 @@ class Options:
                 'there is no view called %r; there is %s'
                 % (self.view, ', '.join(VIEWS)))
         self.size = (int(self.size[0]), int(self.size[1]))
+        if self.car is not None:
+            offered = garage.choices()
+            if self.car not in [choice.name for choice in offered]:
+                raise ValueError(garage.missing(self.car, offered))
 
     def driving(self, remembered: str | None = None) -> str:
         """The name of the way of driving this run uses.
@@ -154,6 +162,18 @@ class Options:
         otherwise :data:`glisteel.schemes.DEFAULT`.
         """
         return self.control or remembered or schemes.DEFAULT
+
+    def driving_car(self, remembered: str | None = None) -> str:
+        """The name of the car this run is driven in.
+
+        The command line's, where it named one; otherwise ``remembered``, the player's last choice, while it is still
+        installed; otherwise the game's own.
+        """
+        if self.car is not None:
+            return self.car
+        if remembered in [choice.name for choice in garage.choices()]:
+            return str(remembered)
+        return garage.OWN
 
     @classmethod
     def from_namespace(cls, namespace: Any) -> Options:

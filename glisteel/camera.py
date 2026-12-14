@@ -23,12 +23,13 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
 from glisteel.car import BODY_HEIGHT, BODY_LENGTH
 from glisteel.geometry import yaw_of
-from glisteel.interfaces import CarLike
+from glisteel.interfaces import CarLike, Mounts
 
 __all__ = ['CameraPose', 'ChaseCamera']
 
@@ -71,6 +72,10 @@ BONNET_UP = 0.55
 #: aim point does not swing with every bump, near enough that it is on the road
 #: rather than on the horizon.
 AHEAD_VIEW = 60.0
+
+#: How far below the car's own level a driver's seat looks, in radians, in a car with an inside: enough for the
+#: wheel, the instruments and the hood to be in the picture rather than the roof lining.
+COCKPIT_DIP = math.radians(7.0)
 
 #: The views, in the order the key cycles them.
 VIEWS = ('cockpit', 'chase', 'bonnet')
@@ -168,16 +173,16 @@ class ChaseCamera:
         return CameraPose(position=self._position.copy(), target=target)
 
     def _wanted(self, car: CarLike) -> tuple[np.ndarray, np.ndarray]:
+        mounts = getattr(car, 'mounts', None)
+        if mounts is not None:
+            return self._mounted(car, mounts)
         position = np.asarray(car.position, dtype='d')
         # Up onto the middle of the bodywork: what the car is drawn around,
         # and what the views below are measured from. The body's own origin is
         # its mass, which rides lower than the shell it is wrapped in.
         position = position + UP * float(
             getattr(getattr(car, 'spec', None), 'mass_drop', 0.0))
-        forward = np.asarray(car.forward(), dtype='d')
-        flat = forward - UP * float(np.dot(forward, UP))
-        length = float(np.linalg.norm(flat))
-        flat = flat / length if length > 1e-6 else np.array([0.0, 0.0, -1.0])
+        flat = _level(np.asarray(car.forward(), dtype='d'))
         if self.mode == 'cockpit':
             # On the car's own centreline: it seats two in single file, so
             # there is no side for the driver to sit on.
@@ -186,7 +191,37 @@ class ChaseCamera:
         if self.mode == 'bonnet':
             eye = position + flat * BONNET_AHEAD + UP * BONNET_UP
             return eye, eye + flat * AHEAD_VIEW
-        back = min(CHASE_BACK + car.speed() * SPEED_PULL_BACK,
-                   CHASE_BACK + MAXIMUM_PULL_BACK)
-        eye = position - flat * back + UP * CHASE_UP
+        eye = position - flat * _pulled_back(CHASE_BACK, car) + UP * CHASE_UP
         return eye, position + flat * CHASE_AHEAD + UP * 0.8
+
+    def _mounted(self, car: Any, mounts: Mounts) -> tuple[np.ndarray, np.ndarray]:
+        """The pose for a car that says where its cameras are.
+
+        The views from inside are bolted to the chassis; the chase view stays level behind it.
+        """
+        forward = np.asarray(car.forward(), dtype='d')
+        if self.mode in ('cockpit', 'bonnet'):
+            if self.mode == 'bonnet':
+                eye = car.to_world(mounts.bonnet)
+                return eye, eye + forward * AHEAD_VIEW
+            eye = car.to_world(mounts.cockpit)
+            x, y, z = mounts.cockpit
+            down = eye - car.to_world((x, y + 1.0, z))          # the car's own down
+            aim = forward * math.cos(COCKPIT_DIP) + down * math.sin(COCKPIT_DIP)
+            return eye, eye + aim * AHEAD_VIEW
+        flat = _level(forward)
+        position = np.asarray(car.position, dtype='d')
+        eye = position - flat * _pulled_back(mounts.chase_back, car) + UP * mounts.chase_up
+        return eye, position + flat * CHASE_AHEAD + UP * mounts.chase_aim
+
+
+def _level(forward: np.ndarray) -> np.ndarray:
+    """``forward`` in the ground plane, as a unit vector; -Z for a car pointing straight up or down."""
+    flat = forward - UP * float(np.dot(forward, UP))
+    length = float(np.linalg.norm(flat))
+    return flat / length if length > 1e-6 else np.array([0.0, 0.0, -1.0])
+
+
+def _pulled_back(resting: float, car: CarLike) -> float:
+    """How far behind a chasing camera stands at the car's speed, from ``resting`` at a standstill."""
+    return min(resting + car.speed() * SPEED_PULL_BACK, resting + MAXIMUM_PULL_BACK)

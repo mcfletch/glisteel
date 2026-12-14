@@ -1,5 +1,7 @@
 """What every test in this suite is given, whether it asks or not."""
 import pytest
+from OpenGLContext.contentpacks import vehicles
+from OpenGLContext.contentpacks.store import ContentStore
 
 from glisteel import content
 
@@ -18,3 +20,10 @@ def content_store_is_not_the_real_one(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(content, 'store',
                         lambda root=str(root): content.ContentStore(
                             content.NAMESPACE, root=root))
+
+
+@pytest.fixture(autouse=True)
+def vehicle_store_is_not_the_real_one(tmp_path_factory, monkeypatch):
+    """As above, for the cars of installed vehicle packs: a test that wants some installs them."""
+    root = str(tmp_path_factory.mktemp('vehicles'))
+    monkeypatch.setattr(vehicles, 'vehicle_store', lambda: ContentStore(vehicles.STORE, root=root))

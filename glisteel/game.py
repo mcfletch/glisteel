@@ -63,6 +63,7 @@ from OpenGLContext.viewer.sceneviewer import ViewerContext
 
 from glisteel import (
     content,
+    garage,
     menu,
     schemes,
     tracks,
@@ -272,7 +273,7 @@ class GlisteelContext(RecordingMixin, Context):
             return
         self.close()
         self.track = track
-        self.session = Session(world, CarSpec(),
+        self.session = Session(world, self._car_spec(),
                                view=self.config.view,
                                laps=self.config.laps,
                                assist=self.config.assist)
@@ -415,7 +416,7 @@ class GlisteelContext(RecordingMixin, Context):
         panel = menu.main_menu(
             on_drive=self._on_drive, on_tracks=self.show_tracks,
             on_settings=self._on_settings, on_quit=self._on_quit,
-            on_driving=self.show_driving,
+            on_driving=self.show_driving, on_car=self.show_cars,
             on_resume=self._on_resume if racing else None,
             subtitle=subtitle)
         panel.name = 'menu'
@@ -525,6 +526,32 @@ class GlisteelContext(RecordingMixin, Context):
 
     def _on_track(self, track: Any) -> None:     # pragma: no cover - needs a window
         self.open(track)
+
+    def show_cars(self) -> None:                 # pragma: no cover - needs a window
+        """Offer the cars, with the one in use chosen."""
+        self._drop_menu()
+        self.pushOverlay(menu.car_screen(
+            garage.choices(), chosen=self.config.driving_car(self.preferences.car),
+            on_choose=self._on_car, on_cancel=self.show_menu))
+
+    def _on_car(self, name: str) -> None:        # pragma: no cover - needs a window
+        """Drive this car from now on; a race under way starts again in it."""
+        self.config = dataclasses.replace(self.config, car=name)
+        self.preferences.car = name
+        self.preferences.save()
+        if self.session is not None and self.track is not None:
+            self.open(self.track)
+        else:
+            self.show_menu()
+
+    def _car_spec(self) -> CarSpec:              # pragma: no cover - needs a window
+        """The car to race, the game's own where the chosen one cannot be loaded."""
+        name = self.config.driving_car(self.preferences.car if self.preferences else None)
+        try:
+            return garage.spec(name, paint=self.config.paint)
+        except (OSError, ValueError) as error:
+            log.warning('driving the game\'s own car: %s', error)
+            return CarSpec()
 
     def show_driving(self) -> None:              # pragma: no cover - needs a window
         """Offer the ways of driving, with the one in use chosen."""
@@ -899,6 +926,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--size', default=DEFAULT_SIZE, type=window_size,
                         metavar='WIDTHxHEIGHT',
                         help='window size (default: %dx%d)' % DEFAULT_SIZE)
+    parser.add_argument('--car', metavar='NAME', default=None,
+                        help="which car to drive: 'gt', or one from an "
+                             'installed vehicle pack (default: the last chosen)')
+    parser.add_argument('--paint', metavar='NAME', default=None,
+                        help="one of an installed car's paints, such as red "
+                             'or silver')
     parser.add_argument('--view', choices=VIEWS, default=VIEWS[0],
                         help='which view to start in, which `c` then cycles '
                              '(default: %(default)s)')

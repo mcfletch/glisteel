@@ -41,7 +41,7 @@ from OpenGLContext.telemetry import NOT_RECORDING
 
 from glisteel.assist import STRENGTH, Straighten
 from glisteel.camera import VIEWS, CameraPose, ChaseCamera
-from glisteel.car import Car, CarSpec
+from glisteel.car import CarSpec
 from glisteel.race import Collisions, OffRoad, RaceTiming, off_course
 from glisteel.reflections import Reflections, world_is_zoned
 from glisteel.run import COUNTDOWN, FINISHED, Run
@@ -293,8 +293,8 @@ class Session:
         #: look past yet.
         self.car: Any = None
         position, heading = self._grid_placement()
-        self.car = Car(world.physics, spec or CarSpec(), position=position,
-                       heading=heading)
+        self.car = (spec or CarSpec()).build(world.physics, position=position,
+                                             heading=heading)
         #: What the car is lit and reflected by, which follows the road -- or,
         #: in a world whose places carry zones, the sky those zones stand in.
         self.reflections = Reflections(course, zoned=world_is_zoned(world))
