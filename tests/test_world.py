@@ -21,6 +21,7 @@ from glisteel.world import (
     Course,
     RaceWorld,
     Structure,
+    clear_of_roads,
     courses_in,
     load_courses,
     standalone_physics,
@@ -1009,3 +1010,15 @@ class TestAMalformedRoad:
     def test_a_section_missing_a_figure_takes_the_engine_s_default(self):
         profile = self.road(profile={'laneWidth': 3.5, 'lanes': 'three'}).road_profile()
         assert (profile.lane_width, profile.lanes, profile.crossfall) == (3.5, 2, 0.02)
+
+
+class TestNoPlantOnTheRoad:
+    def test_the_carriageway_is_cleared_where_the_road_lies_on_the_land(self) -> None:
+        profile = type('Profile', (), {'total_width': 10.0})()
+        line = np.array([[0.0, 0.0, 0.0], [50.0, 0.0, 0.0], [100.0, 40.0, 0.0], [150.0, 40.0, 0.0]])
+        road = type('Road', (), {'centreline': line, 'widening': np.zeros(0), 'closed': False,
+                                 'road_profile': lambda _: profile})()
+        land = type('Land', (), {'sample': lambda _, x, z: np.zeros(np.broadcast(x, z).shape)})()
+        clear = clear_of_roads([road], land)
+        assert clear(25.0, 4.0) and not clear(25.0, 6.0)
+        assert not clear(125.0, 0.0)          # on a deck, over land that keeps its grass

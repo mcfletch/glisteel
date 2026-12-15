@@ -54,6 +54,7 @@ from OpenGLContext.scenegraph.roadworks import (
     BoreCut,
 )
 from OpenGLContext.scenegraph.tilesterrain import TilesTerrain
+from OpenGLContext.scenegraph.vegetation.roadside import RoadClearance, either
 
 from glisteel.geometry import yaw_to_face
 from glisteel.lighting import Luminaires
@@ -960,6 +961,27 @@ def standalone_physics(gravity: float = 9.81) -> Physics:
     physics.flush()
     return physics
 
+#: A road this far above or below the land is on a deck or in a bore, in metres,
+#: and the land there keeps its cover.
+OFF_THE_LAND = 3.0
+
+
+def clear_of_roads(courses: Any, field: Any) -> RoadClearance | None:
+    """Where no plant grows because a road is there: its whole width, where it lies on the land."""
+    roads = []
+    for road in courses:
+        line = np.asarray(road.centreline, dtype='d')
+        reach = road.road_profile().total_width / 2.0
+        if len(road.widening):
+            reach = reach + np.abs(np.asarray(road.widening, dtype='d').reshape(len(line), -1)).sum(axis=1)
+        lies = (np.ones(len(line), bool) if field is None
+                else np.abs(np.asarray(field.sample(line[:, 0], line[:, 2])) - line[:, 1]) < OFF_THE_LAND)
+        roads.append((line, reach, lies))
+    if not roads:
+        return None
+    return RoadClearance(roads, closed=all(road.closed for road in courses))
+
+
 
 class RaceWorld:
     """A baked world, streaming, with a physics world under it.
@@ -1041,6 +1063,11 @@ class RaceWorld:
         # and in time because the ground's mesh is not built until the first
         # draw.
         self.terrain.holes = self.bores
+        # The cover is kept off the carriageway as well: the splat map that says
+        # where it grows is coarser than a lane.
+        if self.terrain.cover is not None:
+            self.terrain.cover.holes = either(
+                self.bores, clear_of_roads(self.courses, self.terrain.field))
 
     @classmethod
     def from_course(cls, courses: Any, field: Any = None, props: Any = (),
