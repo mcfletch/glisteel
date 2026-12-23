@@ -848,7 +848,9 @@ class Traffic:
             length = self.course.length
             gaps = np.mod(gaps, length)
             gaps = np.where(gaps > length / 2.0, gaps - length, gaps)
-        return np.where((gaps > 0.0) & (gaps <= LOOK_AHEAD), gaps, np.nan)
+        ahead: np.ndarray = np.where(
+            (gaps > 0.0) & (gaps <= LOOK_AHEAD), gaps, np.nan)
+        return ahead
 
     def _reach(self, car: TrafficCar, station: float) -> float | None:
         """How far in front of ``car`` a station is, or None if it is behind."""

@@ -458,8 +458,10 @@ class Course:
         third = np.linalg.norm(after - before, axis=1)
         side, other = line - before, after - before
         area2 = np.abs(side[:, 0] * other[:, 1] - side[:, 1] * other[:, 0])
-        return np.where(area2 < 1e-9, 1e6,
-                        first * second * third / (2.0 * np.maximum(area2, 1e-30)))
+        radius: np.ndarray = np.where(
+            area2 < 1e-9, 1e6,
+            first * second * third / (2.0 * np.maximum(area2, 1e-30)))
+        return radius
 
     #: The last position :meth:`nearest` was asked about and what it answered.
     _last_nearest: tuple[tuple[float, float], tuple[int, float]] | None = None
