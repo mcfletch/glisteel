@@ -1041,6 +1041,7 @@ def _record(options: Any, width: int, height: int) -> None:  # pragma: no cover
 
     class RecordingContext(GlisteelContext):
         config = options
+        api = 'gl'  # the recorder reads the frame through GL
 
         def OnInit(self) -> None:
             super().OnInit()
