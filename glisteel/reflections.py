@@ -33,7 +33,7 @@ from __future__ import annotations
 import functools
 import math
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from OpenGLContext.passes import ibl
@@ -302,7 +302,7 @@ def _draw(context: str, width: int) -> np.ndarray:
 
     ground = np.clip(-up / 0.35, 0.0, 1.0)[:, :, None]
     road = np.array([0.055, 0.055, 0.058], dtype='f')
-    return (image * (1.0 - ground) + road * ground).astype('f')
+    return cast('np.ndarray', (image * (1.0 - ground) + road * ground).astype('f'))
 
 
 def _sky(up: np.ndarray) -> np.ndarray:
@@ -310,7 +310,9 @@ def _sky(up: np.ndarray) -> np.ndarray:
     high = np.clip(up, 0.0, 1.0)[:, :, None]
     zenith = np.array([0.20, 0.34, 0.72], dtype='f')
     horizon = np.array([0.62, 0.70, 0.82], dtype='f')
-    return np.asarray(horizon + (zenith - horizon) * high ** 0.7, dtype='f')
+    return cast(
+        'np.ndarray',
+        np.asarray(horizon + (zenith - horizon) * high ** 0.7, dtype='f'))
 
 
 def _flecks(rng: np.random.Generator, height: int, width: int,
@@ -320,7 +322,9 @@ def _flecks(rng: np.random.Generator, height: int, width: int,
     grown = np.repeat(np.repeat(coarse, 4, axis=0), 4, axis=1)[:height, :width]
     if grown.shape != (height, width):           # pragma: no cover - odd sizes
         grown = np.resize(grown, (height, width))
-    return np.clip((grown - (1.0 - density)) * softness / max(density, 1e-3), 0.0, 1.0)
+    return cast(
+        'np.ndarray',
+        np.clip((grown - (1.0 - density)) * softness / max(density, 1e-3), 0.0, 1.0))
 
 
 def _trunks(image: np.ndarray, rng: np.random.Generator, elevation: np.ndarray,

@@ -19,7 +19,7 @@ import logging
 import math
 import os
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from OpenGLContext.loaders import resolver
@@ -778,7 +778,7 @@ class Course:
         found = self.point(index) + self.across(index) * float(offset)
         found[1] += float(self.surface_offset(abs(float(offset)),
                                               self.bank_at(index)))
-        return found
+        return cast('np.ndarray', found)
 
     @functools.cached_property
     def start_index(self) -> int:

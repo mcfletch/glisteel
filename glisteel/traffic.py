@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import KeysView
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 from OpenGLContext.physics.body import Body
@@ -530,7 +530,7 @@ class TrafficCar:
 
     def velocity(self) -> np.ndarray:
         """How fast it is going and which way, in metres per second."""
-        return self.forward() * self.speed
+        return cast('np.ndarray', self.forward() * self.speed)
 
     def forward(self) -> np.ndarray:
         """Which way it is pointing, as a unit vector.
